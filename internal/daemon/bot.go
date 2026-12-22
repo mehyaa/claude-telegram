@@ -841,8 +841,8 @@ func (d *Daemon) sessionView(s *session) view {
 	if sp := d.st.Mute.Sessions[s.ID]; sp.on(d.now()) {
 		fmt.Fprintf(&b, "\n🔕 muted %s", d.describeMute(sp))
 	}
-	if ok, why := d.canType(s); !ok && s.Pane != "" {
-		fmt.Fprintf(&b, "\n⚠️ Answer in the terminal: %s.", why)
+	if ok, why := d.canAnswer(s); !ok && s.Pane != "" {
+		fmt.Fprintf(&b, "\n⚠️ Answer dialogs in the terminal: %s.", why)
 	}
 	top := []telegram.InlineKeyboardButton{button("📜 Last", "lt:"+s.scope())}
 	if f := d.followOf(s.ID); f != nil {

@@ -308,6 +308,42 @@ func TestUncheckedVersion(t *testing.T) {
 	}
 }
 
+// Typing needs an empty prompt box on the screen, not a checked version.
+func TestTypingOnAnyVersion(t *testing.T) {
+	h := newHarness(t).paired()
+	h.cfgEdit = func(c *Config) { c.DriveWait = 300 * time.Millisecond }
+	h.start()
+	st := h.stub("prompt", nil)
+	h.spawn(101)
+	h.call(ipc.Request{Op: ipc.OpRegister, Session: &ipc.Session{ID: "aaaa1111", PID: 101, Cwd: "/work/a", Pane: st.pane.ID, TmuxSocket: h.tmuxSocket, Version: "9.9.9"}})
+	h.tg.Send(owner, "/list")
+	list := h.tg.Next(t)
+	h.tg.Tap(owner, list.MessageID, "s:1.aaaa1111")
+	v := h.tg.Next(t)
+	h.tg.Answered(t)
+	if v.Buttons()["⏹ Interrupt"] == "" || !strings.Contains(v.Text, "⚠️ Answer dialogs in the terminal: Claude Code 9.9.9") {
+		t.Fatalf("%q %v", v.Text, v.Buttons())
+	}
+	h.tg.Send(owner, "hello there")
+	h.expect("⌨️ Typed into 1 a.")
+	if out := st.outcome(t, 1); out["prompt"] != "hello there" {
+		t.Fatalf("stub got %v", out)
+	}
+
+	// Text the owner is typing there is left alone.
+	if err := st.pane.Literal("half a thought"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	h.tg.Send(owner, "and this")
+	if m := h.tg.Next(t); !strings.HasPrefix(m.Text, "Didn't type into 1 a: ") || !strings.Contains(m.Text, "half a thought") {
+		t.Fatalf("%q", m.Text)
+	}
+	if text, _ := st.pane.Capture(); strings.Contains(text, "and this") {
+		t.Fatalf("typed over the owner:\n%s", text)
+	}
+}
+
 func TestPlainTextAndInterrupt(t *testing.T) {
 	h := newHarness(t).paired().start()
 	st := h.stub("prompt", nil)

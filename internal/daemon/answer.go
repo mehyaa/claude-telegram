@@ -100,14 +100,27 @@ func (d *Daemon) isVerified(v string) bool {
 	return false
 }
 
-// canType reports whether keys may be pressed in the session's pane, and if
-// not, why.
+// canType reports whether the session has a pane to type into, and if not,
+// why. It says nothing about what the pane shows: the driver reads the screen
+// first and types only into an empty prompt box, on any Claude Code version.
 func (d *Daemon) canType(s *session) (bool, string) {
 	switch {
 	case s.Pane == "":
 		return false, "it isn't running in tmux"
 	case s.TmuxSocket == "":
 		return false, "its tmux server is unknown"
+	}
+	return true, ""
+}
+
+// canAnswer reports whether a dialog in the session may be answered with
+// keys, and if not, why. Unlike typing, that needs a checked version: the
+// keys depend on how the dialog is laid out.
+func (d *Daemon) canAnswer(s *session) (bool, string) {
+	if ok, why := d.canType(s); !ok {
+		return false, why
+	}
+	switch {
 	case s.Version == "":
 		return false, "its Claude Code version is unknown"
 	case !d.isVerified(s.Version):
@@ -121,11 +134,14 @@ func (d *Daemon) whyNotAnswer(s *session, it *item) string {
 	if it.Blocked != "" {
 		return it.Blocked
 	}
-	ok, why := d.canType(s)
-	if !ok && (it.Kind == ipc.KindPost || it.Kind == ipc.KindBlock) && s.Mailbox != "" {
-		return "" // a reply can go through the mailbox
+	if it.Kind == ipc.KindPost || it.Kind == ipc.KindBlock {
+		// The answer is typed as a prompt, or goes through the mailbox.
+		if ok, why := d.canType(s); !ok && s.Mailbox == "" {
+			return why
+		}
+		return ""
 	}
-	if !ok {
+	if ok, why := d.canAnswer(s); !ok {
 		return why
 	}
 	return ""

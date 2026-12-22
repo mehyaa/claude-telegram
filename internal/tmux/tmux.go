@@ -65,9 +65,10 @@ func withoutTMUX(env []string) []string {
 	return out
 }
 
-// Capture returns the visible screen as plain text.
+// Capture returns the visible screen with its styling. The screen package
+// reads it; screen.Plain drops the styling.
 func (p Pane) Capture() (string, error) {
-	out, err := p.run(nil, "capture-pane", "-p", "-t", p.ID)
+	out, err := p.run(nil, "capture-pane", "-e", "-p", "-t", p.ID)
 	return string(out), err
 }
 

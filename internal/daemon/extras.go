@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -331,7 +333,7 @@ func (d *Daemon) modeView(s *session) view {
 	if label == "" {
 		label = "unknown"
 	}
-	text := fmt.Sprintf("%s\n\n🔀 Mode · %s\nNow: %s\nAuto and bypass are not offered.", d.header(), s.ref(), label)
+	text := fmt.Sprintf("%s\n\n🔀 Mode · %s\nAt the last prompt: %s\nAuto and bypass are not offered.", d.header(), s.ref(), label)
 	mark := func(id, name string) string {
 		if cur == id {
 			return name + " ✓"
@@ -365,82 +367,53 @@ func modeLabel(id string) string {
 	}
 }
 
-// modeSteps is how many Shift+Tab presses reach to from from, along
-// manual → accept edits → plan → auto → manual. viaAuto is set when the
-// path passes through auto.
-func modeSteps(from, to string) (presses int, viaAuto, ok bool) {
-	if to == "auto" || to == "bypass" || from == "bypass" || from == "" || to == "" {
-		return 0, false, false
-	}
-	cycle := []string{"manual", "accept", "plan", "auto"}
-	fi, ti := -1, -1
-	for i, m := range cycle {
-		if m == from {
-			fi = i
-		}
-		if m == to {
-			ti = i
-		}
-	}
-	if fi < 0 || ti < 0 {
-		return 0, false, false
-	}
-	if fi == ti {
-		return 0, false, true
-	}
-	i := fi
-	for i != ti {
-		i = (i + 1) % len(cycle)
-		presses++
-		if cycle[i] == "auto" && i != ti {
-			viaAuto = true
-		}
-	}
-	return presses, viaAuto, true
+// modeCycle is the order Shift+Tab goes through the modes.
+var modeCycle = []string{"manual", "accept", "plan", "auto"}
+
+// viaAuto reports whether Shift+Tab passes through auto between two modes.
+func viaAuto(from, to string) bool {
+	return slices.Index(modeCycle, from) > slices.Index(modeCycle, to)
 }
 
+// setMode switches the permission mode with Shift+Tab. The driver reads the
+// mode from the screen, before and after: the transcript is only as new as
+// the last prompt, so it can be behind what the owner chose since.
 func (d *Daemon) setMode(s *session, to string) {
-	if s.Pane == "" {
-		d.reply("A read-only session has no mode to switch.", nil)
+	if ok, why := d.canType(s); !ok {
+		d.reply("Can't switch the mode of "+s.ref()+": "+why+".", nil)
 		return
 	}
-	from := transcript.Mode(s.Transcript)
-	if from == "" {
-		d.reply("The transcript doesn't say the mode yet, so nothing was pressed.", nil)
-		return
-	}
-	if from == "bypass" {
-		d.reply("This session is in bypass mode. Switch it from the terminal.", nil)
-		return
-	}
-	n, via, ok := modeSteps(from, to)
-	if !ok {
+	if to != "manual" && to != "accept" && to != "plan" {
 		d.reply("That mode isn't offered.", nil)
 		return
 	}
-	if n == 0 {
-		d.reply(s.ref()+" is already "+modeLabel(to)+".", nil)
-		return
-	}
-	if via && s.Busy {
-		d.reply("That passes through auto mode, and a turn is running. Wait until it is idle.", nil)
-		return
-	}
-	ref, want := s.ref(), modeLabel(to)
+	ref, want, busy := s.ref(), modeLabel(to), s.Busy
+	var was string
+	var refused error
 	if !d.drive(s, "mode", func(dr *drive.Driver) error {
-		for i := 0; i < n; i++ {
-			if err := dr.ShiftTab(); err != nil {
-				return err
+		return dr.Mode(to, func(from string) error {
+			was = from
+			switch {
+			case from == "bypass":
+				refused = errors.New("it is in bypass mode; switch it from the terminal")
+			case busy && viaAuto(from, to):
+				refused = errors.New("that passes through auto mode, and a turn is running; wait until it is idle")
 			}
-		}
-		return nil
+			return refused
+		})
 	}, func(err error) {
-		if err != nil {
-			d.noteProblem("tmux: " + err.Error())
+		switch {
+		case err != nil:
+			if refused == nil {
+				d.noteProblem("tmux: " + err.Error())
+			}
+			d.record("refused", ref, "mode: "+whyNot(err))
 			d.reply("Couldn't switch "+ref+" to "+want+": "+whyNot(err)+".", nil)
-			return
+		case was == to:
+			d.reply(ref+" is already in "+want+".", nil)
+		default:
+			d.reply("🔀 "+ref+" → "+want+".", nil)
 		}
-		d.reply("🔀 "+ref+" → "+want+".", nil)
 	}) {
 		d.reply("Keys are being pressed in "+ref+" already; try again in a moment.", nil)
 	}

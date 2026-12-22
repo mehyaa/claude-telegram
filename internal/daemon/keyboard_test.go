@@ -224,3 +224,24 @@ func TestTypeRequestLapses(t *testing.T) {
 		t.Fatalf("the lapsed request typed the message:\n%s", text)
 	}
 }
+
+// Claude Code replaces the prompt it suggests at any time. That must not
+// refuse a key, though text typed there must.
+func TestFingerprintIgnoresSuggestion(t *testing.T) {
+	b, err := os.ReadFile("../screen/testdata/2.1.356/prompt-suggestion.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := string(b)
+	other := strings.Replace(capture, "add a paragraph saying hi", "run the tests", 1)
+	typed := strings.Replace(capture, "\x1b[2madd", "add", 1)
+	if other == capture || typed == capture {
+		t.Fatal("the fixture changed")
+	}
+	if fingerprint(other) != fingerprint(capture) {
+		t.Error("a new suggestion changes the fingerprint")
+	}
+	if fingerprint(typed) == fingerprint(capture) {
+		t.Error("typed text doesn't change the fingerprint")
+	}
+}

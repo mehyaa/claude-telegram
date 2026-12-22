@@ -41,7 +41,7 @@ var (
 func screenText(capture string) string {
 	var lines []string
 	blank := false
-	for _, l := range strings.Split(capture, "\n") {
+	for _, l := range strings.Split(screen.Plain(capture), "\n") {
 		l = strings.TrimRight(ruleRE.ReplaceAllStringFunc(l, func(r string) string {
 			return strings.Repeat(string([]rune(r)[:1]), ruleKeep)
 		}), " ")
@@ -94,7 +94,7 @@ func fingerprint(capture string) string {
 		basis = "prompt\n" + s.Prompt.Text
 	default:
 		var lines []string
-		for _, l := range strings.Split(capture, "\n") {
+		for _, l := range strings.Split(screen.Plain(capture), "\n") {
 			if l = strings.TrimSpace(l); l != "" {
 				lines = append(lines, digitRE.ReplaceAllString(l, "#"))
 			}
@@ -136,7 +136,7 @@ func (d *Daemon) screenView(s *session, capture, note string) view {
 }
 
 // canKeys reports whether the session's pane can take keys from the remote
-// keyboard. Unlike canType it doesn't need a checked version: the owner
+// keyboard. Unlike canAnswer it doesn't need a checked version: the owner
 // sees the screen and picks every key.
 func canKeys(s *session) (bool, string) {
 	switch {

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,38 +17,52 @@ import (
 	"github.com/mehyaa/claude-telegram/internal/telegram/fake"
 )
 
-func TestModeSteps(t *testing.T) {
-	n, via, ok := modeSteps("manual", "accept")
-	if n != 1 || via || !ok {
-		t.Fatalf("manual→accept %d %v %v", n, via, ok)
-	}
-	n, via, ok = modeSteps("manual", "plan")
-	if n != 2 || via || !ok {
-		t.Fatalf("manual→plan %d %v %v", n, via, ok)
-	}
-	n, via, ok = modeSteps("plan", "manual")
-	if n != 2 || !via || !ok {
-		t.Fatalf("plan→manual %d %v %v", n, via, ok)
-	}
-	if _, _, ok := modeSteps("bypass", "manual"); ok {
-		t.Fatal("bypass should not be stepped")
-	}
-	if _, _, ok := modeSteps("manual", "auto"); ok {
-		t.Fatal("auto is not offered")
+func TestViaAuto(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"manual", "accept", false}, {"manual", "plan", false}, {"accept", "plan", false}, {"auto", "manual", true},
+		{"plan", "manual", true}, {"plan", "accept", true}, {"accept", "manual", true},
+	} {
+		if got := viaAuto(c.from, c.to); got != c.want {
+			t.Errorf("%s→%s: via auto %v", c.from, c.to, got)
+		}
 	}
 }
 
 type recTerm struct {
 	mu     sync.Mutex
 	screen string
+	modes  []string // what Shift+Tab goes through; the first is on
 	keys   []string
 	text   []string
 }
 
-func (r *recTerm) Capture() (string, error) { return r.screen, nil }
+func (r *recTerm) Capture() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.modes) > 0 {
+		return strings.Replace(r.screen, "manual mode on", r.modes[0]+" on", 1), nil
+	}
+	return r.screen, nil
+}
+
+// inMode sets the mode the screen shows.
+func (r *recTerm) inMode(mode string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.modes = []string{"manual mode", "accept edits", "plan mode", "auto mode"}
+	for r.modes[0] != mode {
+		r.modes = append(r.modes[1:], r.modes[0])
+	}
+}
 
 func (r *recTerm) Keys(keys ...string) error {
 	r.mu.Lock()
+	if len(r.modes) > 0 && slices.Contains(keys, "BTab") {
+		r.modes = append(r.modes[1:], r.modes[0])
+	}
 	r.keys = append(r.keys, keys...)
 	r.mu.Unlock()
 	return nil
@@ -70,7 +85,7 @@ func (r *recTerm) pressed() (keys, text []string) {
 
 func promptScreen(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("../screen/testdata/2.1.308/prompt-typed.txt")
+	b, err := os.ReadFile("../screen/testdata/2.1.356/mode-manual.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,14 +254,14 @@ func TestFilesAndEndAndMode(t *testing.T) {
 	}
 
 	// plan → manual passes through auto, so a running turn is refused.
-	os.WriteFile(trans, []byte(`{"type":"permission-mode","permissionMode":"plan"}`+"\n"), 0o644)
+	term.inMode("plan mode")
 	h.tg.Send(owner, "/mode 2")
 	mode := h.tg.Next(t)
-	if mode.Buttons()["Manual"] == "" || mode.Buttons()["Auto"] != "" || mode.Buttons()["bypass"] != "" {
+	if mode.Buttons()["Manual ✓"] == "" || mode.Buttons()["Auto"] != "" || mode.Buttons()["bypass"] != "" {
 		t.Fatalf("mode buttons %v", mode.Buttons())
 	}
 	before, _ := term.pressed()
-	h.tg.Tap(owner, mode.MessageID, mode.Buttons()["Manual"])
+	h.tg.Tap(owner, mode.MessageID, mode.Buttons()["Manual ✓"])
 	h.until("refused", func(m fake.Sent) bool {
 		return strings.Contains(m.Text, "passes through auto")
 	})
@@ -258,7 +273,8 @@ func TestFilesAndEndAndMode(t *testing.T) {
 
 	h.setState("bbbb2222", ipc.StateIdle, nil, nil)
 	// The idle ping is its own message. Drain it if it arrives before the mode reply.
-	os.WriteFile(trans, []byte(`{"type":"permission-mode","permissionMode":"default"}`+"\n"), 0o644)
+	// The transcript still says manual, but the owner switched to plan since:
+	// what counts is the screen.
 	h.tg.Send(owner, "/mode 2")
 	mode = h.until("mode", func(m fake.Sent) bool { return strings.Contains(m.Text, "🔀 Mode") })
 	h.tg.Tap(owner, mode.MessageID, mode.Buttons()["Accept edits"])
@@ -268,8 +284,8 @@ func TestFilesAndEndAndMode(t *testing.T) {
 		t.Fatalf("switch: %s", switched.Text)
 	}
 	keys, _ = term.pressed()
-	if count(keys, "BTab") < 1 {
-		t.Fatalf("keys %v", keys)
+	if n := count(keys, "BTab"); n != 3 {
+		t.Fatalf("%d presses from plan to accept edits, want 3: %v", n, keys)
 	}
 
 	if err := os.WriteFile(trans, []byte(body), 0o644); err != nil {
@@ -404,7 +420,7 @@ func TestStatus(t *testing.T) {
 
 	h.tg.Send(owner, "/status")
 	got := h.until("status", func(m fake.Sent) bool { return strings.Contains(m.Text, "🩺 Status") })
-	for _, s := range []string{"ctg 0.3.0", "v9.9.9", "hooks: out of date", "mcp: installed", "service: not installed", "9.9.9", "answer in the terminal", "Last error: none"} {
+	for _, s := range []string{"ctg 0.3.0", "v9.9.9", "hooks: out of date", "mcp: installed", "service: not installed", "9.9.9", "answer dialogs in the terminal", "Last error: none"} {
 		if !strings.Contains(got.Text, s) {
 			t.Errorf("status missing %q:\n%s", s, got.Text)
 		}
