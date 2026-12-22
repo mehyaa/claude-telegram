@@ -82,14 +82,12 @@ func (d *Daemon) mask(s *session, text string) string {
 }
 
 // fingerprint names what a key would act on, so a key isn't pressed on a
-// screen the owner hasn't seen (Q17): the dialog, or the prompt box, or for
+// screen the owner hasn't seen (Q17): the prompt box, or for a dialog and
 // other screens their last lines without digits, which a timer changes.
 func fingerprint(capture string) string {
 	var basis string
 	s := screen.Parse(capture)
 	switch {
-	case s.Dialog != nil:
-		basis = "dialog\n" + s.Dialog.Text()
 	case s.Prompt != nil:
 		basis = "prompt\n" + s.Prompt.Text
 	default:
@@ -136,8 +134,7 @@ func (d *Daemon) screenView(s *session, capture, note string) view {
 }
 
 // canKeys reports whether the session's pane can take keys from the remote
-// keyboard. Unlike canAnswer it doesn't need a checked version: the owner
-// sees the screen and picks every key.
+// keyboard. The owner sees the screen and picks every key.
 func canKeys(s *session) (bool, string) {
 	switch {
 	case s.Pane == "":

@@ -129,10 +129,14 @@ func TestQuestionAndPlanItems(t *testing.T) {
 	if r.Item.Kind != ipc.KindPlan || r.Item.Summary != "Plan: create plan.txt" {
 		t.Fatalf("%+v", r.Item)
 	}
-	// Their PermissionRequest is left to PreToolUse.
+	if got := planSummary(json.RawMessage(`{"plan":"## Context\n\nThe build is slow.\n"}`)); got != "The build is slow." {
+		t.Fatalf("%q", got)
+	}
+	// Their PermissionRequest waits for the answer.
 	in.ToolUseID = ""
-	if reqs := Requests("PermissionRequest", in, env(nil)); len(reqs) != 0 {
-		t.Fatalf("%+v", reqs)
+	r = one(t, Requests("PermissionRequest", in, env(nil)))
+	if r.Op != ipc.OpAsk || r.Item.Kind != ipc.KindQuestion || r.Item.Key != ipc.PermKey("AskUserQuestion", in.ToolInput) {
+		t.Fatalf("%+v", r)
 	}
 	done := one(t, Requests("PostToolUse", input(t, "PostToolUse-ask"), env(nil)))
 	if done.Op != ipc.OpItemDone || done.Note != "answered: Which toppings? → Cheese, Basil; Which size? → Large; Which drink? → Lemonade, cold" {
@@ -142,18 +146,11 @@ func TestQuestionAndPlanItems(t *testing.T) {
 
 func TestPermissionItems(t *testing.T) {
 	r := one(t, Requests("PermissionRequest", input(t, "PermissionRequest-bash"), env(nil)))
-	if r.Item.Kind != ipc.KindPermission || r.Item.Summary != "Bash: touch probe-file.txt" || r.Item.Needle != "touch probe-file.txt" || r.Item.Tool != "Bash" {
+	if r.Item.Kind != ipc.KindPermission || r.Item.Summary != "Bash: touch probe-file.txt" || r.Item.Tool != "Bash" || r.Op != ipc.OpAsk {
 		t.Fatalf("%+v", r.Item)
 	}
-	// A long command's needle is a plain prefix: the screen shows no "…"
-	// (found in the step-3 live probe).
-	long := input(t, "PermissionRequest-bash")
-	long.ToolInput = json.RawMessage(`{"command":"printf 'planned\\n' > plan.txt && grep -qx planned plan.txt && cat plan.txt"}`)
-	if n := one(t, Requests("PermissionRequest", long, env(nil))).Item.Needle; n != `printf 'planned\n' > plan.txt && grep -q` {
-		t.Fatalf("needle %q", n)
-	}
 	w := one(t, Requests("PermissionRequest", input(t, "PermissionRequest-write"), env(nil)))
-	if w.Item.Summary != "Write: notes.txt" || w.Item.Needle != "notes.txt" {
+	if w.Item.Summary != "Write: notes.txt" {
 		t.Fatalf("%+v", w.Item)
 	}
 
@@ -187,7 +184,11 @@ func TestSpoolWhenDaemonIsAway(t *testing.T) {
 	p := config.Paths{StateDir: filepath.Join(dir, "state"), Socket: filepath.Join(dir, "none.sock")}
 	b, _ := os.ReadFile("testdata/PermissionRequest-bash.json")
 	start := time.Now()
-	Run("PermissionRequest", strings.NewReader(string(b)), env(nil), p)
+	var out strings.Builder
+	Run("PermissionRequest", strings.NewReader(string(b)), &out, env(nil), p)
+	if out.Len() != 0 {
+		t.Fatalf("answered %q with no daemon", out.String())
+	}
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("took %v with no daemon", d)
 	}

@@ -263,21 +263,22 @@ func taskEvents(text string) []Event {
 	return out
 }
 
-// TaskEnds returns the background tasks that end in a line of a subagent's
-// transcript, which Parse skips.
-func TaskEnds(raw []byte) []string {
-	if !bytes.Contains(raw, []byte("task-notification")) {
-		return nil
-	}
+// ParseSubagent reads a line of a subagent's transcript. Only its tool calls
+// and the background tasks that end in it mean something for the session; a
+// subagent's turns do not.
+func ParseSubagent(raw []byte) []Event {
 	var l line
 	if json.Unmarshal(raw, &l) != nil {
 		return nil
 	}
-	var ids []string
+	var out []Event
 	for _, e := range l.events() {
-		if e.Kind == TaskEnd {
-			ids = append(ids, e.EndedID)
+		switch e.Kind {
+		case ToolUse, ToolResult:
+			out = append(out, e)
+		case TaskEnd:
+			out = append(out, Event{Kind: SubagentTaskEnd, EndedID: e.EndedID})
 		}
 	}
-	return ids
+	return out
 }

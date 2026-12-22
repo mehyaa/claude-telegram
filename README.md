@@ -17,16 +17,16 @@ in [`GLOSSARY.md`](GLOSSARY.md). Decisions that are hard to undo are in
   The service step installs and starts `ctg` there.
 - A Telegram account, and a bot token from
   [@BotFather](https://t.me/BotFather).
-- Claude Code, as `claude` on `PATH`. The mcp step calls it. Answering
-  a dialog needs a version the probe has checked; see [Versions](#versions).
-- tmux. The bot types into a session through it.
+- Claude Code, as `claude` on `PATH`. The mcp step calls it.
+- tmux. The bot types into a session through it. Dialogs are answered
+  without it.
 - bash. The shell step sources the tmux wrapper from `~/.bashrc`.
 - Outbound HTTPS to `api.telegram.org`.
 
 ### To develop
 
 - Go 1.26 or later, the version in `go.mod`.
-- tmux. The dialog tests and `scripts/test-claude-tmux.sh` start a tmux
+- tmux. The typing tests and `scripts/test-claude-tmux.sh` start a tmux
   server of their own. A missing tmux skips those tests.
 - bash.
 - shellcheck. CI runs it on `scripts/*.sh`, `probe/*.sh`, and
@@ -197,21 +197,21 @@ kinds of item ping you:
 - a posted question, which returns at once so the model keeps working
 - a closing question: a ❓ block in the model's reply, with its ➡️ recommendation
 
-The dialog stays on the terminal. The phone answers it by keystrokes.
-Whichever side answers first wins, and the phone says who did.
+A dialog stays open on the terminal, and its hook waits beside it for the
+phone. Whichever side answers first wins, and the phone says who did. This
+works on any Claude Code version, and for a session outside tmux.
 
-From the phone you can Allow once, or Deny with a reason. On a plan you can
+From the phone you can Allow once, or Deny. Deny stops the turn, as No does in
+the terminal. With a reason Claude carries on, and is told why. On a plan you can
 Approve, keeping manual approval, or send it back with Change. Allow always,
 and approving a plan into auto mode, stay on the terminal. A tap here does
 not change the session's permission mode for good.
 
-Several questions are collected, then sent in one go. If the terminal has
-already started on that dialog, the phone presses nothing.
+Several questions are collected, then sent in one go.
 
-Before any key the bot reads the screen. When it does not show the expected
-dialog, nothing is pressed and the item says to answer in the terminal. You
-can retry, or finish it from 📺 Screen. A Claude Code version that has not
-been checked is treated the same way. See [Versions](#versions).
+An item says to answer in the terminal when its hook is no longer there: ctg
+was restarted while the dialog was open, or it opened before ctg ran. 📺
+Screen can still answer it.
 
 A posted question arrives at once, on a card with its options, ✅ Accept (the
 recommendation), and ✍️ Reply. A tap answers it, typed as
@@ -286,8 +286,7 @@ types the text.
 📺 Screen (`/screen`) shows the pane with `↑ ↓ ⏎ Esc Tab` and `1–9`, one
 key a tap, and ⌨️ Type for text, slash commands included. The screen is
 read again after each key. If it changed before the tap, nothing is pressed.
-This works for any dialog, including a Claude Code version the probe has
-not checked.
+This works for anything on the screen, a dialog included.
 
 🔒 Secret, on that keyboard, types the next message, deletes it from the
 chat at once, and logs only its length. What the bot shows is masked as
@@ -348,7 +347,9 @@ Only the paired chat is accepted. Every other update is dropped. A second
 machine uses its own bot token.
 
 A hook that cannot reach the daemon gives up after about two seconds, and
-the session continues on the terminal alone. After a restart the bot
+the session continues on the terminal alone. The hook of an open dialog waits
+as long as the dialog is open. The terminal is live meanwhile, and when the
+daemon stops the hook ends. After a restart the bot
 reports the gap: when it was down, and that items waited.
 
 Every remote action is appended to
@@ -358,19 +359,17 @@ and which keystroke was refused. Secret input is recorded as a length.
 Copies of outbound messages are kept for 14 days, with secrets masked.
 
 🩺 Status (`/status`) shows how long the daemon has been up, its version, a
-newer release when there is one, which Claude Code versions in use need
-their dialogs answered in the terminal, whether the hooks, the posted-question server, the service, and
+newer release when there is one, the Claude Code versions in use, whether the hooks, the posted-question server, the service, and
 the shell wrapper are installed and current, and the last Telegram or tmux
 error. ⬆️ Update from that view runs `ctg update`. The service restarts, and
 the bot then says which version runs.
 
 ### Versions
 
-Dialogs are answered with keys only on a Claude Code version the probe has
-checked (2.1.308 so far). Typing works on any version. After an update, re-run the probe in `probe/` and add the
-version to `~/.config/claude-telegram/verified-versions`, one per line.
-Until then that version's dialogs are answered in the terminal. 📺 Screen
-still works.
+Dialog answers rest on how Claude Code runs the `PermissionRequest` hook,
+which its docs do not spell out. It was checked on 2.1.356; what was found is
+in [`probe/hookwait.md`](probe/hookwait.md). `probe/hookwait.py run` checks it
+again on the installed version.
 
 ## Specs
 
@@ -397,8 +396,9 @@ CI runs that on every push and PR (tmux and shellcheck included). A `v*` tag
 runs the release workflow.
 
 Tests run against a fake Bot API (`internal/telegram/fake`) and, for
-the dialogs, a stub Claude Code screen (`internal/drive/stubtui`) in a tmux
+typing, a stub Claude Code screen (`internal/drive/stubtui`) in a tmux
 server of their own. They keep temporary files in `.scratch/tmp`. The installer
 is tested against a sandbox `HOME`. `probe/` holds the probes: `start.sh` and
-its helpers for the step-1 dialog checks, and `live.sh` for a full run against
+its helpers for the first dialog checks, `hookwait.py` for hooks that wait
+beside a dialog, and `live.sh` for a full run against
 a real Claude Code session with a fake phone (`probe/faketg`).

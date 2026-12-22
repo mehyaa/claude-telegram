@@ -271,6 +271,10 @@ func (d *Daemon) startTask(s *session, id, kind, desc string) {
 	}
 }
 
+func (s *session) hasTask(id string) bool {
+	return id != "" && slices.ContainsFunc(s.Tasks, func(t bgTask) bool { return t.ID == id })
+}
+
 // endTask drops a background task. wake is set when a notification for an
 // idle session is about to start a turn, so the idle ping waits for that
 // turn's Stop (Q82).
@@ -280,6 +284,11 @@ func (d *Daemon) endTask(s *session, id string, wake bool) {
 		return
 	}
 	s.Tasks = n
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Agent == id {
+			d.closeAt(s, i, "closed") // the subagent that asked is gone
+		}
+	}
 	if wake && !s.Busy {
 		s.wokeAt = d.now()
 	}

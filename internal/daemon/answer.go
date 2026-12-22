@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,17 +55,6 @@ func parseAsk(raw json.RawMessage) askInput {
 	return in
 }
 
-func hasPreview(in askInput) bool {
-	for _, q := range in.Questions {
-		for _, o := range q.Options {
-			if strings.TrimSpace(o.Preview) != "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func detailString(raw json.RawMessage, field string) string {
 	var m map[string]any
 	json.Unmarshal(raw, &m)
@@ -75,50 +62,15 @@ func detailString(raw json.RawMessage, field string) string {
 	return s
 }
 
-func (d *Daemon) isVerified(v string) bool {
-	if v == "" {
-		return false
-	}
-	if slices.Contains(d.cfg.Verified, v) {
-		return true
-	}
-	b, err := os.ReadFile(filepath.Join(d.cfg.Paths.ConfigDir, "verified-versions"))
-	if err != nil {
-		return false
-	}
-	for _, l := range strings.Split(string(b), "\n") {
-		if strings.TrimSpace(l) == v {
-			return true
-		}
-	}
-	return false
-}
-
 // canType reports whether the session has a pane to type into, and if not,
 // why. It says nothing about what the pane shows: the driver reads the screen
-// first and types only into an empty prompt box, on any Claude Code version.
+// first and types only into an empty prompt box.
 func (d *Daemon) canType(s *session) (bool, string) {
 	switch {
 	case s.Pane == "":
 		return false, "it isn't running in tmux"
 	case s.TmuxSocket == "":
 		return false, "its tmux server is unknown"
-	}
-	return true, ""
-}
-
-// canAnswer reports whether a dialog in the session may be answered with
-// keys, and if not, why. Unlike typing, that needs a checked version: the
-// keys depend on how the dialog is laid out.
-func (d *Daemon) canAnswer(s *session) (bool, string) {
-	if ok, why := d.canType(s); !ok {
-		return false, why
-	}
-	switch {
-	case s.Version == "":
-		return false, "its Claude Code version is unknown"
-	case !d.isVerified(s.Version):
-		return false, fmt.Sprintf("Claude Code %s hasn't been checked with ctg yet (re-run the step-1 probe on it)", s.Version)
 	}
 	return true, ""
 }
@@ -135,10 +87,24 @@ func (d *Daemon) whyNotAnswer(s *session, it *item) string {
 		}
 		return ""
 	}
-	if ok, why := d.canAnswer(s); !ok {
-		return why
+	if it.waiter == nil && !it.decided {
+		if !it.lost && d.now().Sub(it.Added) < opening {
+			return "it is still opening, one moment"
+		}
+		return "ctg isn't connected to this dialog (its hook ended, or ctg started after it opened)"
 	}
 	return ""
+}
+
+// opening is how long a dialog's hook may take to join the item its
+// PreToolUse hook added. The view is brought up to date when it does.
+const opening = 10 * time.Second
+
+// pick is the answer to one question of a dialog so far: options by number
+// (1-based), and Other text.
+type pick struct {
+	Options []int
+	Other   string
 }
 
 // drive runs f against the session's pane in the background, one at a time
@@ -164,22 +130,8 @@ func (d *Daemon) drive(s *session, what string, f func(*drive.Driver) error, don
 	return true
 }
 
-// whyNot turns a driver error into the reason shown to the owner (Q17, Q64).
-func whyNot(err error) string {
-	var me *drive.MismatchError
-	switch {
-	case errors.Is(err, drive.ErrStarted):
-		return err.Error()
-	case errors.As(err, &me) && me.Sent:
-		why := err.Error()
-		if len(me.Done) > 0 {
-			why = "already answered " + strings.Join(me.Done, ", ") + "; " + why
-		}
-		return why
-	default:
-		return err.Error()
-	}
-}
+// whyNot turns a driver error into the reason shown to the owner (Q17).
+func whyNot(err error) string { return err.Error() }
 
 func (d *Daemon) itemByScope(parts []string) (*session, *item) {
 	if len(parts) < 3 {
@@ -206,14 +158,14 @@ func (d *Daemon) itemData(op string, s *session, it *item, extra ...any) string 
 }
 
 // picksFor returns a question's answers so far, one per question.
-func picksFor(it *item, n int) []drive.Pick {
+func picksFor(it *item, n int) []pick {
 	if len(it.picks) != n {
-		it.picks = make([]drive.Pick, n)
+		it.picks = make([]pick, n)
 	}
 	return it.picks
 }
 
-func picked(p drive.Pick, k int) bool { return slices.Contains(p.Options, k) }
+func picked(p pick, k int) bool { return slices.Contains(p.Options, k) }
 
 func complete(it *item) bool {
 	qs := parseAsk(it.Detail).Questions
@@ -281,13 +233,16 @@ func (d *Daemon) itemView(s *session, it *item) view {
 		text += "\n" + d.mask(s, questionHTML(it, questionMax))
 	}
 	back := row(button("✖ Dismiss", d.itemData("dm", s, it)), button("« Pending", "p:"+s.scope()))
-	if it.sending {
+	if it.sending || it.decided {
 		return view{text + "\n\n⏳ Answering from Telegram…", keyboard(back)}
 	}
 	if why := d.whyNotAnswer(s, it); why != "" {
 		var extra []telegram.InlineKeyboardButton
 		if it.Blocked != "" {
 			extra = append(extra, button("🔁 Retry", d.itemData("ir", s, it)))
+		}
+		if it.Kind == ipc.KindPermission && diffable(it.Tool) {
+			extra = append(extra, button("🧾 Diff", "di:"+s.scope()+":"+it.Num))
 		}
 		if ok, _ := canKeys(s); ok {
 			extra = append(extra, button("📺 Screen", "sc:"+s.scope()))
@@ -419,7 +374,7 @@ func (d *Daemon) onItem(q *telegram.CallbackQuery, parts []string) string {
 		d.dismissItem(s, it)
 		return "Dismissed " + it.Num
 	}
-	if it.sending {
+	if it.sending || it.decided {
 		return "Still answering it."
 	}
 	if op == "ir" {
@@ -441,13 +396,16 @@ func (d *Daemon) onItem(q *telegram.CallbackQuery, parts []string) string {
 	}
 	switch op {
 	case "pa":
-		d.answer(s, it, "allowed once", func(dr *drive.Driver) error { return dr.Allow(drive.Permission{Needle: it.Needle}) })
+		d.decide(s, it, "allowed once", ipc.Decision{Behavior: ipc.Allow})
 	case "pd":
-		d.answer(s, it, "denied", func(dr *drive.Driver) error { return dr.Deny(drive.Permission{Needle: it.Needle}, "") })
+		// Like No in the terminal, this stops the turn. A reason doesn't:
+		// Claude carries on with it.
+		d.decide(s, it, "denied", ipc.Decision{Behavior: ipc.Deny, Message: "The owner denied this.", Interrupt: true})
 	case "pr":
 		d.askFor(s, it, "reason", 0, "💬 Type the reason for denying "+it.Num+". /cancel to stop.")
 	case "la":
-		d.answer(s, it, "approved", func(dr *drive.Driver) error { return dr.Approve() })
+		// Without its input an approval is ignored. It lands in manual mode.
+		d.decide(s, it, "approved", ipc.Decision{Behavior: ipc.Allow, UpdatedInput: it.Detail})
 	case "lc":
 		d.askFor(s, it, "change", 0, "✍️ Type what Claude should change in the plan for "+it.Num+". /cancel to stop.")
 	case "qo":
@@ -553,9 +511,9 @@ func (d *Daemon) takeText(m *telegram.Message, text string) {
 	}
 	switch a.Action {
 	case "reason":
-		d.answer(s, it, "denied: "+oneLine(text), func(dr *drive.Driver) error { return dr.Deny(drive.Permission{Needle: it.Needle}, text) })
+		d.decide(s, it, "denied: "+oneLine(text), ipc.Decision{Behavior: ipc.Deny, Message: text})
 	case "change":
-		d.answer(s, it, "sent back: "+oneLine(text), func(dr *drive.Driver) error { return dr.Change(text) })
+		d.decide(s, it, "sent back: "+oneLine(text), ipc.Decision{Behavior: ipc.Deny, Message: text})
 	case "reply":
 		d.reply1(s, it, text)
 	case "block":
@@ -578,33 +536,28 @@ func (d *Daemon) takeText(m *telegram.Message, text string) {
 	}
 }
 
-// sendAnswers presses a question's collected answers in one go (Q18).
+// sendAnswers sends a question dialog's collected answers in one go (Q18).
 func (d *Daemon) sendAnswers(s *session, it *item) {
 	ask := parseAsk(it.Detail)
-	var qs []drive.Question
+	answers := map[string]string{}
 	var parts []string
-	picks := picksFor(it, len(ask.Questions))
-	for qi, q := range ask.Questions {
-		dq := drive.Question{Question: q.Question, Header: q.Header, MultiSelect: q.MultiSelect}
+	for qi, p := range picksFor(it, len(ask.Questions)) {
+		q := ask.Questions[qi]
 		var chosen []string
-		for _, o := range q.Options {
-			dq.Options = append(dq.Options, o.Label)
-		}
-		for _, k := range picks[qi].Options {
+		for _, k := range p.Options {
 			chosen = append(chosen, q.Options[k-1].Label)
 		}
-		if picks[qi].Other != "" {
-			chosen = append(chosen, picks[qi].Other)
+		if p.Other != "" {
+			chosen = append(chosen, p.Other)
 		}
-		qs = append(qs, dq)
-		parts = append(parts, q.Question+" → "+strings.Join(chosen, ", "))
+		answers[q.Question] = strings.Join(chosen, ", ")
+		parts = append(parts, q.Question+" → "+answers[q.Question])
 	}
-	answers := slices.Clone(picks)
-	d.answer(s, it, "answered: "+strings.Join(parts, "; "), func(dr *drive.Driver) error { return dr.Answer(qs, answers) })
+	d.decide(s, it, "answered: "+strings.Join(parts, "; "), ipc.Decision{Behavior: ipc.Allow, UpdatedInput: answered(it.Detail, answers)})
 }
 
-// answer presses keys to answer an item, and reports how it went in the
-// item's views.
+// answer types the answer to a question into the prompt, and reports how it
+// went in the item's views. Dialogs go through decide.
 func (d *Daemon) answer(s *session, it *item, what string, f func(*drive.Driver) error) {
 	ok := d.drive(s, "answer "+it.Num, f, func(err error) {
 		it.sending = false
@@ -640,26 +593,15 @@ func (d *Daemon) answer(s *session, it *item, what string, f func(*drive.Driver)
 	d.editViews(it, fmt.Sprintf("⏳ %s · %s · answering from Telegram (%s)…", it.Num, s.label(), what))
 }
 
-// retryItem runs a refused item's last answer again (Q65): the same check,
+// retryItem types a refused question's last answer again (Q65): the same check,
 // and no keys unless the screen matches.
 func (d *Daemon) retryItem(s *session, it *item, msg int64) string {
-	if hasPreview(parseAsk(it.Detail)) {
-		it.Blocked = "this dialog has a preview pane"
-		d.showItem(s, it, msg)
-		return "This dialog has a preview pane; answer it in the terminal."
-	}
-	switch {
-	case it.replay != nil:
-		it.Blocked = ""
-		d.answer(s, it, it.replayWhat, it.replay)
-	case it.Kind == ipc.KindQuestion && complete(it):
-		it.Blocked = ""
-		d.sendAnswers(s, it)
-	default:
-		it.Blocked = ""
+	it.Blocked = ""
+	if it.replay == nil {
 		d.showItem(s, it, msg)
 		return "Try the buttons again."
 	}
+	d.answer(s, it, it.replayWhat, it.replay)
 	return ""
 }
 

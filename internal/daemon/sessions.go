@@ -50,15 +50,14 @@ type session struct {
 	Files      []string  `json:"files,omitempty"` // uploads waiting for the next message (Q75)
 
 	tail      *transcript.Tail
-	toolKeys  map[string]string           // tool_use_id → PermKey, from the transcript
-	toolNames map[string]string           // tool_use_id → tool name
-	stopIDs   map[string]string           // tool_use_id → task id, for TaskStop
-	wokeAt    time.Time                   // when a task's end was about to start a turn; zero once one runs
-	toolDescs map[string]string           // tool_use_id → its description, for the task it starts
-	subs      map[string]*transcript.Tail // the subagents' transcripts; only watch uses it
-	subsAt    time.Time                   // when they were last read
-	driving   bool                        // keys are being pressed in its pane
-	secrets   []secret                    // typed with 🔒 Secret; in memory only, to mask them
+	toolUses  map[string]toolUse  // by tool_use_id, from the transcript
+	stopIDs   map[string]string   // tool_use_id → task id, for TaskStop
+	wokeAt    time.Time           // when a task's end was about to start a turn; zero once one runs
+	toolDescs map[string]string   // tool_use_id → its description, for the task it starts
+	subs      map[string]*subTail // the subagents' transcripts; only watch uses it
+	subsAt    time.Time           // when they were last read
+	driving   bool                // keys are being pressed in its pane
+	secrets   []secret            // typed with 🔒 Secret; in memory only, to mask them
 }
 
 // bgTask is background work still running. Kind is a key of taskKinds.
@@ -86,7 +85,7 @@ type item struct {
 	Tool       string          `json:"tool,omitempty"`
 	Summary    string          `json:"summary"`
 	Detail     json.RawMessage `json:"detail,omitempty"`
-	Needle     string          `json:"needle,omitempty"`
+	Agent      string          `json:"agent,omitempty"` // the subagent that asks, if one does
 	Added      time.Time       `json:"added"`
 	PingMsg    int64           `json:"ping_msg,omitempty"`    // the ping's Telegram message, to edit when the item closes
 	Draft      string          `json:"draft,omitempty"`       // a ❓ block's answer waiting for 📤 Send (Q22)
@@ -97,8 +96,12 @@ type item struct {
 
 	sending bool
 	closed  bool
-	picks   []drive.Pick // a question's answers collected so far (Q18)
-	views   []int64      // messages showing the item with its buttons
+	waiter  *waiter // its dialog's hook, which can still take an answer
+	decided bool    // the hook has the answer; Claude Code hasn't acted on it yet
+	how     string  // what that answer was
+	lost    bool    // its hook ended without one
+	picks   []pick  // a question's answers collected so far (Q18)
+	views   []int64 // messages showing the item with its buttons
 
 	replay     func(*drive.Driver) error // last answer, for 🔁 Retry (Q65)
 	replayWhat string
@@ -244,6 +247,8 @@ func (d *Daemon) end(id string) {
 	}
 	s := d.st.Sessions[i]
 	for _, it := range s.Items {
+		it.closed = true
+		it.release(nil)
 		text := fmt.Sprintf("⏹ %s · %s · session ended", it.Num, s.label())
 		d.finishPing(it, text)
 		d.closeOnCards(s, it, text)
@@ -314,11 +319,8 @@ func (d *Daemon) newItem(s *session, in ipc.Item, at time.Time) *item {
 		Tool:    in.Tool,
 		Summary: oneLine(in.Summary),
 		Detail:  in.Detail,
-		Needle:  in.Needle,
+		Agent:   in.Agent,
 		Added:   at,
-	}
-	if in.Kind == ipc.KindQuestion && hasPreview(parseAsk(in.Detail)) {
-		it.Blocked = "this dialog has a preview pane"
 	}
 	s.Items = append(s.Items, it)
 	return it
@@ -378,6 +380,9 @@ func (d *Daemon) closeItem(s *session, key, note string) {
 
 func (d *Daemon) closeAt(s *session, i int, note string) {
 	it := s.Items[i]
+	if it.decided && (note == "closed" || note == "interrupted") {
+		note = it.how // the turn or the subagent ended before the tool's result was read
+	}
 	verb, detail, _ := strings.Cut(note, ": ")
 	if verb == "" {
 		verb = "closed"
@@ -397,6 +402,7 @@ func (d *Daemon) closeAt(s *session, i int, note string) {
 func (d *Daemon) closeWith(s *session, i int, text string) {
 	it := s.Items[i]
 	it.closed = true
+	it.release(nil)
 	s.Items = slices.Delete(s.Items, i, i+1)
 	d.finishPing(it, text)
 	d.closeOnCards(s, it, text)
