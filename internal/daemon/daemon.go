@@ -94,8 +94,7 @@ type Daemon struct {
 	pagedOrder []string
 	lastPaged  string
 
-	statusMsg   map[string]int64 // per session: the message with the answers to send (Q22); -1 while it is sent
-	statusDirty map[string]bool
+	status map[string]*statusMsg // per session: the message with the answers to send (Q22)
 
 	streams   map[string]*followStream // per followed session: its stream buffer and last send time
 	phoneText map[string][]string      // recent text typed from the phone, per session
@@ -158,16 +157,15 @@ func New(cfg Config) *Daemon {
 		cfg.ClientActive = clientRecent
 	}
 	d := &Daemon{
-		statusMsg:   map[string]int64{},
-		statusDirty: map[string]bool{},
-		streams:     map[string]*followStream{},
-		rename:      map[string]string{},
-		diffs:       map[string]string{},
-		cfg:         cfg,
-		tg:          telegram.New(cfg.API, cfg.Token),
-		audit:       audit.New(cfg.Paths.AuditFile(), cfg.Now),
-		messages:    audit.NewMessages(cfg.Paths.MessagesFile(), cfg.Now),
-		out:         newOutbox(),
+		status:   map[string]*statusMsg{},
+		streams:  map[string]*followStream{},
+		rename:   map[string]string{},
+		diffs:    map[string]string{},
+		cfg:      cfg,
+		tg:       telegram.New(cfg.API, cfg.Token),
+		audit:    audit.New(cfg.Paths.AuditFile(), cfg.Now),
+		messages: audit.NewMessages(cfg.Paths.MessagesFile(), cfg.Now),
+		out:      newOutbox(),
 	}
 	d.tg.OnRetry = func(err error, in time.Duration) {
 		d.noteProblem("telegram: " + err.Error())

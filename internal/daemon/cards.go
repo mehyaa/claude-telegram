@@ -326,6 +326,11 @@ func (d *Daemon) editCard(s *session, c *card) {
 		if msg == 0 || chat == 0 || v.key() == shown {
 			return
 		}
+		// Until the edit is through, what the card shows isn't known: a
+		// change back to what it showed needs an edit of its own.
+		d.mu.Lock()
+		c.shown = ""
+		d.mu.Unlock()
 		if err := d.tg.EditMessageTextMode(ctx, chat, msg, v.text, "HTML", v.kb); err != nil {
 			d.noteProblem("telegram: " + err.Error())
 			d.cfg.Log.Warn("editing questions", "session", s.Num, "err", err)

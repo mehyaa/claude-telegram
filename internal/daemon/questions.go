@@ -143,24 +143,24 @@ func (d *Daemon) showStatus(s *session, fresh bool) {
 		}
 	}
 	ready := drafts(s)
-	msg := d.statusMsg[s.ID]
-	if msg == -1 {
-		d.statusDirty[s.ID] = true // sent again once its message ID is in
+	msg := d.status[s.ID]
+	if msg != nil && msg.id == 0 {
+		msg.dirty = true // brought up to date once its message ID is in
 		return
 	}
 	if len(ready) == 0 {
-		if msg != 0 {
+		if msg != nil {
 			// Every question is closed or dismissed: the message loses its Send button.
-			delete(d.statusMsg, s.ID)
+			delete(d.status, s.ID)
 			if len(open) == 0 {
-				d.edit(msg, view{fmt.Sprintf("📝 %s · all answered", s.ref()), nil})
+				d.edit(msg.id, view{fmt.Sprintf("📝 %s · all answered", s.ref()), nil})
 			} else {
-				d.edit(msg, view{fmt.Sprintf("📝 %s · no answers ready", s.ref()), nil})
+				d.edit(msg.id, view{fmt.Sprintf("📝 %s · no answers ready", s.ref()), nil})
 			}
 		}
 		return
 	}
-	if msg == 0 && !fresh {
+	if msg == nil && !fresh {
 		return // the card has 📤 Send
 	}
 	var b strings.Builder
@@ -173,32 +173,41 @@ func (d *Daemon) showStatus(s *session, fresh bool) {
 		fmt.Fprintf(&b, "\n%s: %s", answerLabel(it), a)
 	}
 	v := view{b.String(), keyboard(row(button(fmt.Sprintf("📤 Send %s", plural(len(ready), "answer")), "bs:"+s.scope())))}
-	if msg != 0 && !fresh {
-		d.edit(msg, v)
+	if msg != nil && !fresh {
+		d.edit(msg.id, v)
 		return
 	}
-	if msg != 0 {
-		d.edit(msg, view{v.text, nil}) // the new message below takes over
+	if msg != nil {
+		d.edit(msg.id, view{v.text, nil}) // the new message below takes over
 	}
-	d.statusMsg[s.ID] = -1 // being sent; the next refresh waits for its ID
+	msg = &statusMsg{}
+	d.status[s.ID] = msg
 	chat, id := d.chatID, s.ID
 	d.send(func(ctx context.Context) {
 		m, err := d.tg.SendMessage(ctx, chat, v.text, v.kb)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if err != nil {
-			delete(d.statusMsg, id)
+			if d.status[id] == msg {
+				delete(d.status, id)
+			}
 			d.cfg.Log.Warn("sending the answers so far", "err", err)
 			return
 		}
-		d.statusMsg[id] = m.MessageID
-		if d.statusDirty[id] {
-			delete(d.statusDirty, id)
-			if s := d.byID(id); s != nil {
-				d.refreshStatus(s)
-			}
+		msg.id = m.MessageID
+		if msg.last != "" {
+			d.edit(msg.id, view{msg.last, nil})
+		} else if s := d.byID(id); s != nil && msg.dirty && d.status[id] == msg {
+			d.refreshStatus(s)
 		}
 	})
+}
+
+// statusMsg is the message with the answers collected so far (Q22).
+type statusMsg struct {
+	id    int64  // 0 while it is being sent
+	dirty bool   // it changed while it was being sent
+	last  string // what it ends as, when that was known before its ID
 }
 
 // sendBlocks types the collected answers into the prompt as one message,
@@ -215,17 +224,13 @@ func (d *Daemon) sendBlocks(s *session) string {
 	text := strings.Join(lines, "\n")
 	// The status message is taken now: UserPromptSubmit may close the
 	// questions before the driver is done (seen in the live probe).
-	msg := d.statusMsg[s.ID]
-	if msg == -1 {
-		// Still being sent: once its ID is in, it is refreshed and loses
-		// its button when the questions close.
-		d.statusDirty[s.ID] = true
-	} else {
-		delete(d.statusMsg, s.ID)
-	}
+	msg := d.status[s.ID]
+	delete(d.status, s.ID)
 	finish := func(note string) {
-		if msg > 0 {
-			d.edit(msg, view{note, nil})
+		if msg != nil && msg.id == 0 {
+			msg.last = note
+		} else if msg != nil {
+			d.edit(msg.id, view{note, nil})
 		} else if slices.ContainsFunc(ready, func(it *item) bool { return !it.closed && s.cardOf(it.Num) == nil }) {
 			d.reply(note, nil) // no card says so
 		}
@@ -240,6 +245,9 @@ func (d *Daemon) sendBlocks(s *session) string {
 			finish(fmt.Sprintf("📨 %s sent to %s through the mailbox:\n%s", plural(len(ready), "answer"), s.ref(), text))
 			return ""
 		}
+		if msg != nil {
+			d.status[s.ID] = msg
+		}
 		return "Can't type into " + s.ref() + ": " + why
 	}
 	ref := s.ref()
@@ -253,6 +261,9 @@ func (d *Daemon) sendBlocks(s *session) string {
 			}
 			d.record("refused", ref, "answers: "+whyNot(err))
 			d.reply("Didn't send the answers to "+ref+": "+whyNot(err)+".", nil)
+			if msg != nil && d.status[s.ID] == nil {
+				d.status[s.ID] = msg // it still offers 📤 Send
+			}
 			d.refreshStatus(s)
 			return
 		}
@@ -262,6 +273,9 @@ func (d *Daemon) sendBlocks(s *session) string {
 		finish(fmt.Sprintf("📤 %s sent to %s:\n%s", plural(len(ready), "answer"), ref, text))
 	})
 	if !ok {
+		if msg != nil {
+			d.status[s.ID] = msg
+		}
 		return "Keys are being pressed in " + ref + " already; try again in a moment."
 	}
 	for _, it := range ready {
