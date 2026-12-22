@@ -173,7 +173,7 @@ used in the last minute, and when a question was sent in the last minute. A
 session that will wake itself gets that first ping and no reminders.
 
 Reminders are off until `/settings` turns them on. A session's ⋯ menu can
-override that. Once on, they fire at 5 minutes, 10, 15, 30, 1 hour, 2, 4,
+override that with ⏰ Reminders, and idle pings with 💤 Pings. Once on, they fire at 5 minutes, 10, 15, 30, 1 hour, 2, 4,
 8, 12, and 16 hours, then one last notice that reminders have stopped. The
 schedule restarts when the session runs again or you open it.
 

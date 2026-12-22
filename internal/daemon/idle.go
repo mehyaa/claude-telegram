@@ -209,6 +209,9 @@ func (d *Daemon) remindersOn(s *session) bool {
 	if s != nil && !d.pingsOn(s) {
 		return false
 	}
+	if s != nil && s.Reminders != nil {
+		return *s.Reminders
+	}
 	if d.st.Prefs.Reminders != nil {
 		return *d.st.Prefs.Reminders
 	}
@@ -432,17 +435,38 @@ func (d *Daemon) pingButton(s *session) telegram.InlineKeyboardButton {
 	return button(label, "ip:"+s.scope())
 }
 
-func (d *Daemon) cyclePings(s *session) {
+func (d *Daemon) cyclePings(s *session) { s.Pings = nextSetting(s.Pings, false) }
+
+// nextSetting is what a tap changes a session's setting to: the global
+// default, then first, then the other, then the default again.
+func nextSetting(p *bool, first bool) *bool {
 	switch {
-	case s.Pings == nil:
-		f := false
-		s.Pings = &f
-	case !*s.Pings:
-		t := true
-		s.Pings = &t
+	case p == nil:
+		return &first
+	case *p == first:
+		other := !first
+		return &other
 	default:
-		s.Pings = nil
+		return nil
 	}
+}
+
+// reminderButton shows whether the session gets reminders. "off" with pings
+// off too: a session without idle pings has no reminders (Q73).
+func (d *Daemon) reminderButton(s *session) telegram.InlineKeyboardButton {
+	label := "⏰ Reminders: off"
+	if d.remindersOn(s) {
+		label = "⏰ Reminders: on"
+	}
+	if s.Reminders != nil {
+		label += " · session"
+	}
+	return button(label, "rm:"+s.scope())
+}
+
+func (d *Daemon) cycleReminders(s *session) {
+	global := d.st.Prefs.Reminders != nil && *d.st.Prefs.Reminders
+	s.Reminders = nextSetting(s.Reminders, !global)
 }
 
 func clientRecent(socket, pane string, now time.Time) bool {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mehyaa/claude-telegram/internal/ipc"
+	"github.com/mehyaa/claude-telegram/internal/telegram/fake"
 )
 
 func (h *harness) setState(id, state string, tasks *[]ipc.Task, crons *int) {
@@ -356,4 +357,54 @@ func TestTasksFromTranscripts(t *testing.T) {
 	h.advance(time.Minute)
 	h.d.tick()
 	h.expect("💤 1 · a")
+}
+
+func TestSessionReminders(t *testing.T) {
+	h := newHarness(t).paired().start()
+	h.register("aaaa1111", 101, "/work/a", "%1")
+	h.register("bbbb2222", 102, "/work/b", "%2")
+	menu := func() fake.Sent {
+		h.t.Helper()
+		h.tg.Tap(owner, 1, "mm:1.aaaa1111")
+		h.tg.Answered(t)
+		return h.tg.Next(t)
+	}
+	tap := func(label, want string) {
+		h.t.Helper()
+		m := menu()
+		if m.Buttons()[label] == "" {
+			t.Fatalf("no %s in %v", label, m.Buttons())
+		}
+		h.tg.Tap(owner, 1, m.Buttons()[label])
+		h.tg.Answered(t)
+		if got := h.tg.Next(t); got.Buttons()[want] == "" {
+			t.Fatalf("after %s: %v", label, got.Buttons())
+		}
+	}
+	idle := func() {
+		h.t.Helper()
+		for _, id := range []string{"aaaa1111", "bbbb2222"} {
+			h.setState(id, ipc.StateBusy, nil, nil)
+			h.setState(id, ipc.StateIdle, nil, nil)
+			h.expectPrefix(owner, "💤 ")
+		}
+		h.advance(5 * time.Minute)
+		h.d.tick()
+	}
+
+	// Off for every session, on for this one.
+	tap("⏰ Reminders: off", "⏰ Reminders: on · session")
+	idle()
+	h.expect("💤 1 · a · 5m")
+	h.tg.Quiet(t, 100*time.Millisecond)
+
+	// On for every session, off for this one.
+	h.tg.Tap(owner, 1, "sg:a:r")
+	h.tg.Answered(t)
+	h.expectPrefix(owner, "ctg")
+	tap("⏰ Reminders: on · session", "⏰ Reminders: on")
+	tap("⏰ Reminders: on", "⏰ Reminders: off · session")
+	idle()
+	h.expect("💤 2 · b · 5m")
+	h.tg.Quiet(t, 100*time.Millisecond)
 }

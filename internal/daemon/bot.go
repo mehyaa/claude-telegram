@@ -36,31 +36,54 @@ var commands = []telegram.BotCommand{
 	{Command: "help", Description: "How to use ctg"},
 }
 
-const helpText = `ctg: your Claude Code sessions, from Telegram.
+// helpTopic is one page of /help. Every page must fit one message.
+type helpTopic struct{ id, title, text string }
 
-/list shows the sessions. Tap one to select it: plain text you send then goes to that session, typed into its prompt. A session that isn't in tmux gets it through the mailbox, without your authority.
+var helpTopics = []helpTopic{
+	{"start", "🏠 Start", `ctg: your Claude Code sessions, from Telegram.
+
+/list shows the sessions. Tap one to select it: plain text you send then goes to that session, typed into its prompt. It is typed only when the prompt is empty and no dialog is open. A session that isn't in tmux gets it through the mailbox, without your authority.
 /new [name] [folder] [-- prompt] starts a session. The name is required. MyApp becomes my-app. The folder stays under your home directory: an exact path starts, a partial path like proj/claude-tel searches, and a missing folder needs a tap on Create. 🆕 New asks for the name, then the folder.
 /resume [text] lists past sessions, newest first, 10 a page. Text filters the title, branch, and folder. A session that is already running is selected. Its folder can be anywhere it can still be read. ⏪ Resume opens the list.
+/end [n] asks first. It says when a turn or background work is running, types /exit, and closes a claude-* tmux session that has no other windows. Otherwise it closes only the pane. A read-only session is removed from the list.
+/mode [n] offers Manual, Accept edits and Plan. Auto and bypass are never offered. A switch that passes through auto waits until the session is idle.
+/legend explains every emoji icon. /help shows this, and the buttons below show the other topics.`},
+	{"answer", "❓ Answering", `❓ Answering
+
 /pending [n] shows what is waiting, for all sessions or session n. Tap an item to answer it, or ✖ Dismiss to close it without answering.
 /dismiss [num|n|all] closes waiting items without sending an answer (e.g. /dismiss 2.1, /dismiss 2, or /dismiss all).
-/last [N] [agent|chat|full] shows the selected session's last N messages (10 by default, 50 at most). 💬 Chat is the default: your prompts and Claude's text. 🤖 Agent is Claude's text only. 🧰 Full adds tool calls, their results, and messages to and from other sessions. 📜 Last asks with buttons; a number only moves the mark, and a mode sends. ✍️ asks for a number. Long messages are cut into pages: ⏬ More or /more shows the next.
+/cancel drops the answer you were asked to type.
+
+A question Claude posts while it works arrives at once, and a tap answers it. The questions a turn ends with come on one card: ✅ accepts a recommendation, ✍️ asks for your own answer, and 📤 Send types all your answers as one message. A question stays open until you answer or dismiss it, or its session ends.
+In the terminal, "Q16: yes. Q17: no" answers them too.
+
+🧾 Diff on a permission card shows the change before you allow it.
+Muted items still go to /pending; only the ping is skipped.`},
+	{"read", "📜 Reading", `📜 Reading
+
+/last [N] [agent|chat|full] shows the selected session's last N messages (10 by default, 50 at most). 💬 Chat is the default: your prompts and Claude's text. 🤖 Agent is Claude's text only. 🧰 Full adds tool calls, their results, and messages to and from other sessions. 📜 Last asks with buttons; a number only moves the mark, and a mode sends. ✍️ asks for a number.
+/more shows the next page of a long message, as ⏬ More does.
 /follow [n] [agent|chat|full] streams a session's new messages until /unfollow [n|all]. Multiple sessions can be followed at once. 👁 Follow asks which mode.
+/grep [n] text searches transcripts. n is a session that is running, and only counts when more text follows. Otherwise it searches every session from the last 30 days. Up to 10 hits, newest first. 📜 Around shows the five messages around a hit. 🔎 Search asks for the text.
+
+The session view shows ctx as a percentage of the model's window. 🧾 Diff, on an Edit or a Write in 🧰 Full, shows the change. A long one is sent as a file, and 📄 As file does that on purpose.`},
+	{"keys", "⌨️ Keys and files", `⌨️ Keys and files
+
 /interrupt n [text] presses Esc in session n, then types the text.
 /screen shows the selected session's screen with a keyboard: ↑ ↓ ⏎ Esc Tab and 1–9, one key a tap, and ⌨️ Type. The screen is read again after each key; if it changed before your tap, nothing is pressed.
 🔒 Secret, on the screen's keyboard, types the next message you send and deletes it from this chat at once; only its length is logged. Don't use it for long-lived secrets: it still passes through Telegram's servers.
-/cancel drops the answer you were asked to type.
+
+A photo or a file sent here is saved under the selected session's .ctg-uploads/, and that name is added to .git/info/exclude. A caption is sent with the file. Without one, the file waits for the next message and the header shows it waiting. 20 MB is as large as a bot can download.`},
+	{"pings", "💤 Pings", `💤 Pings
+
+An idle session pings once. With only a shell or a monitor left, it pings after 5 quiet minutes. The ping is skipped when the turn was typed in the terminal and that tmux client was used in the last minute, and when a question was just sent.
+/settings turns idle pings and reminders on and off for every session. Reminders are off until you turn them on. ⋯ on a session sets both for that session.
 /mute [n] [30m|2h|1d] stops pings for all sessions or session n, idle pings and reminders included. Without a duration the mute lasts until /unmute.
 /unmute [n] turns pings back on. Plain /unmute ends every mute.
-/settings turns idle pings and reminders on and off. A session shows ⚙️ working, ❓ waiting, the icon of its background work, 💤 idle, or 💤⏰ when it will wake itself. An idle session pings once. With only a shell or a monitor left, it pings after 5 quiet minutes. The ping is skipped when the turn was typed in the terminal and that tmux client was used in the last minute. Reminders are off until /settings turns them on. ⋯ on a session sets that session's idle pings.
-/grep [n] text searches transcripts. n is a session that is running, and only counts when more text follows. Otherwise it searches every session from the last 30 days. Up to 10 hits, newest first. 📜 Around shows the five messages around a hit. 🔎 Search asks for the text.
 /status shows how long the bot has been up, its version, a newer release when there is one, the Claude Code versions in use, whether the hooks, MCP server, service and shell wrapper are installed, and the last error.
-/end [n] asks first. It says when a turn or background work is running, types /exit, and closes a claude-* tmux session that has no other windows. Otherwise it closes only the pane. A read-only session is removed from the list.
-/mode [n] offers Manual, Accept edits and Plan. Auto and bypass are never offered. A switch that passes through auto waits until the session is idle.
-/legend explains every emoji icon.
-A photo or a file sent here is saved under the selected session's .ctg-uploads/, and that name is added to .git/info/exclude. A caption is sent with the file. Without one, the file waits for the next message and the header shows it waiting. 20 MB is as large as a bot can download.
-The session view shows ctx as a percentage of the model's window. 🧾 Diff, on an Edit or a Write in 🧰 Full and on its permission card, shows the change. A long one is sent as a file, and 📄 As file does that on purpose.
 
-Muted items still go to /pending; only the ping is skipped.`
+A session shows ⚙️ working, ❓ waiting, the icon of its background work, 💤 idle, or 💤⏰ when it will wake itself. /legend lists every icon.`},
+}
 
 // view is a message's text and buttons.
 type view struct {
@@ -145,7 +168,7 @@ func (d *Daemon) onMessage(m *telegram.Message) {
 	case "unmute":
 		d.cmdUnmute(args)
 	case "help":
-		d.sendView(view{helpText, keyboard(row(button("ℹ️ Legend", "lg:a")))})
+		d.sendView(d.helpView(nil, "start"))
 	case "legend":
 		d.sendView(d.legendView(nil))
 	case "cancel":
@@ -580,7 +603,11 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 	case "mm":
 		v = d.moreView(s)
 	case "hp":
-		v = d.helpView(s)
+		topic := "start"
+		if len(parts) == 3 {
+			topic = parts[2]
+		}
+		v = d.helpView(s, topic)
 	case "lg":
 		v = d.legendView(s)
 	case "st":
@@ -596,6 +623,13 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 			return
 		}
 		d.cyclePings(s)
+		d.save()
+		v = d.moreView(s)
+	case "rm":
+		if s == nil {
+			return
+		}
+		d.cycleReminders(s)
 		d.save()
 		v = d.moreView(s)
 	case "su":
@@ -751,7 +785,7 @@ func (d *Daemon) moreView(s *session) view {
 	}
 	rows = append(rows, row(mute))
 	if s != nil {
-		rows = append(rows, row(d.pingButton(s)))
+		rows = append(rows, row(d.pingButton(s), d.reminderButton(s)))
 		rows = append(rows, row(button("🔎 Search", "gs:"+s.scope())))
 		if s.Pane != "" {
 			rows = append(rows, row(button("🛑 End", "en:"+s.scope())))
@@ -818,14 +852,29 @@ func (d *Daemon) legendView(s *session) view {
 	return view{d.header() + "\n\n" + legendText, keyboard(row(back))}
 }
 
-func (d *Daemon) helpView(s *session) view {
+// helpView is a page of the help, with buttons for the others.
+func (d *Daemon) helpView(s *session, topic string) view {
 	scope := "a"
 	back := button("« Sessions", "l")
 	if s != nil {
 		scope = s.scope()
 		back = button("« "+s.ref(), "s:"+s.scope())
 	}
-	return view{helpText, keyboard(row(button("ℹ️ Legend", "lg:"+scope)), row(back))}
+	page := helpTopics[0]
+	var rows [][]telegram.InlineKeyboardButton
+	var r []telegram.InlineKeyboardButton
+	for _, t := range helpTopics {
+		label := t.title
+		if t.id == topic {
+			page = t
+			label += " ✓"
+		}
+		if r = append(r, button(label, "hp:"+scope+":"+t.id)); len(r) == 2 {
+			rows, r = append(rows, r), nil
+		}
+	}
+	rows = append(rows, append(r, button("ℹ️ Legend", "lg:"+scope)), row(back))
+	return view{page.text, keyboard(rows...)}
 }
 
 func (d *Daemon) sessionView(s *session) view {

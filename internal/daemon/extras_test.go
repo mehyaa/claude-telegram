@@ -14,6 +14,7 @@ import (
 
 	"github.com/mehyaa/claude-telegram/internal/drive"
 	"github.com/mehyaa/claude-telegram/internal/ipc"
+	"github.com/mehyaa/claude-telegram/internal/telegram"
 	"github.com/mehyaa/claude-telegram/internal/telegram/fake"
 )
 
@@ -701,4 +702,36 @@ func TestVersionChangeIsReported(t *testing.T) {
 	version = "1.2.0"
 	h.start()
 	h.expect("⬆️ ctg 1.2.0 is running (was 1.1.0).")
+}
+
+func TestHelpFitsAndIsComplete(t *testing.T) {
+	all := ""
+	for _, p := range helpTopics {
+		if n := units(p.text); n > telegram.MaxText {
+			t.Errorf("%s is %d long; Telegram takes %d", p.id, n, telegram.MaxText)
+		}
+		all += p.text + "\n"
+	}
+	if n := units(legendText); n > telegram.MaxText-200 {
+		t.Errorf("the legend is %d long", n)
+	}
+	for _, c := range commands {
+		if !strings.Contains(all, "/"+c.Command) {
+			t.Errorf("/%s is in the menu, not in the help", c.Command)
+		}
+	}
+
+	h := newHarness(t).paired().start()
+	h.tg.Send(owner, "/help")
+	m := h.tg.Next(t)
+	if m.Text != helpTopics[0].text {
+		t.Fatalf("%q", m.Text)
+	}
+	for _, p := range helpTopics[1:] {
+		h.tg.Tap(owner, m.MessageID, m.Buttons()[p.title])
+		h.tg.Answered(t)
+		if got := h.tg.Next(t); got.MessageID != m.MessageID || got.Text != p.text || got.Buttons()[p.title+" ✓"] == "" {
+			t.Fatalf("%s: %q %v", p.id, got.Text, got.Buttons())
+		}
+	}
 }
