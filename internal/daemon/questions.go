@@ -14,21 +14,40 @@ import (
 	"github.com/mehyaa/claude-telegram/internal/blocks"
 	"github.com/mehyaa/claude-telegram/internal/drive"
 	"github.com/mehyaa/claude-telegram/internal/ipc"
-	"github.com/mehyaa/claude-telegram/internal/telegram"
 )
 
-// blockDetail is a ❓ block item's Detail (Q22).
+// blockDetail is a question's Detail (Q22), posted or closing.
 type blockDetail struct {
-	Label          string `json:"label,omitempty"`
-	Title          string `json:"title,omitempty"`
-	Question       string `json:"question"`
-	Recommendation string `json:"recommendation,omitempty"`
+	Label          string   `json:"label,omitempty"`
+	Title          string   `json:"title,omitempty"`
+	Question       string   `json:"question"`
+	Options        []string `json:"options,omitempty"`
+	Recommendation string   `json:"recommendation,omitempty"`
 }
 
 func parseBlock(it *item) blockDetail {
 	var b blockDetail
 	json.Unmarshal(it.Detail, &b)
 	return b
+}
+
+func (b blockDetail) json() json.RawMessage {
+	raw, _ := json.Marshal(b)
+	return raw
+}
+
+// name is what the model calls the question: "Q16 Storage".
+func (b blockDetail) name() string { return strings.TrimSpace(b.Label + " " + b.Title) }
+
+func (b blockDetail) summary() string {
+	s := b.Question
+	if b.Title != "" {
+		s = b.Title + ": " + s
+	}
+	if b.Label != "" {
+		s = b.Label + " " + s
+	}
+	return s
 }
 
 // accepted is the answer ✅ Accept puts in.
@@ -51,73 +70,46 @@ func answerLabel(it *item) string {
 	return it.Num
 }
 
-func blockSummary(b blocks.Block) string {
-	s := b.Question
-	if b.Title != "" {
-		s = b.Title + ": " + s
-	}
-	if b.Label != "" {
-		s = b.Label + " " + s
-	}
-	return s
-}
-
 // replySeen turns the ❓ blocks of a turn's last reply into pending items
-// (Q22). A question asked again keeps its item. One that isn't stays open:
-// turns also start and end for reasons that have nothing to do with it.
+// (Q22) and brings the new ones on one card. A question asked again keeps
+// its item. One that isn't stays open: turns also start and end for reasons
+// that have nothing to do with it.
 func (d *Daemon) replySeen(s *session, reply string, replay bool) {
-	keep := map[string]bool{}
+	var asked []*item
+	news := false
 	for _, b := range blocks.Parse(reply) {
-		key := blockKey(b)
-		if keep[key] {
-			continue
+		q := blockDetail{Label: b.Label, Title: b.Title, Question: b.Question, Recommendation: b.Recommendation}
+		it, isNew := d.noteQuestion(s, blockKey(b), ipc.KindBlock, q, time.Time{})
+		news = news || isNew
+		if !slices.Contains(asked, it) {
+			asked = append(asked, it)
 		}
-		keep[key] = true
-		detail, _ := json.Marshal(blockDetail{Label: b.Label, Title: b.Title, Question: b.Question, Recommendation: b.Recommendation})
-		if i := slices.IndexFunc(s.Items, func(it *item) bool { return it.Key == key }); i >= 0 {
-			s.Items[i].Summary, s.Items[i].Detail = oneLine(blockSummary(b)), detail
-			continue
-		}
-		d.addItem(s, ipc.Item{Key: key, Kind: ipc.KindBlock, Summary: blockSummary(b), Detail: detail}, time.Time{}, replay)
+	}
+	if news {
+		// The others come along, so the turn's questions are together.
+		d.announce(s, asked, replay)
 	}
 	d.refreshStatus(s)
 }
 
-// blockButtons are a block's buttons, on its ping and its view.
-func (d *Daemon) blockButtons(s *session, it *item) [][]telegram.InlineKeyboardButton {
-	var r []telegram.InlineKeyboardButton
-	if parseBlock(it).Recommendation != "" {
-		r = append(r, button("✅ Accept", d.itemData("ba", s, it)))
-	}
-	r = append(r, button("✍️ Reply…", d.itemData("br", s, it)))
-	return [][]telegram.InlineKeyboardButton{r}
-}
-
-func (d *Daemon) blockView(s *session, it *item) string {
-	b := parseBlock(it)
-	var t strings.Builder
-	fmt.Fprintf(&t, "%s\n\n❓ %s · %s\n", d.header(), it.Num, s.label())
-	if b.Label != "" || b.Title != "" {
-		fmt.Fprintf(&t, "%s\n", strings.TrimSpace(b.Label+" "+b.Title))
-	}
-	t.WriteString(b.Question)
-	if b.Recommendation != "" {
-		t.WriteString("\n➡️ " + b.Recommendation)
-	}
-	if it.Draft != "" {
-		t.WriteString("\n\n✍️ Your answer: " + it.Draft)
-	}
-	return t.String()
-}
-
 // onBlock handles a block's buttons. Called with d.mu held.
-func (d *Daemon) onBlock(s *session, it *item, op string) string {
+func (d *Daemon) onBlock(s *session, it *item, op string, oi int) string {
 	switch op {
 	case "ba":
 		it.Draft = accepted
+		it.Blocked = ""
 		d.save()
 		d.refreshStatus(s)
 		return "Accepted " + answerLabel(it)
+	case "bo":
+		q := parseBlock(it)
+		if oi < 1 || oi > len(q.Options) {
+			return ""
+		}
+		it.Draft = q.Options[oi-1]
+		d.save()
+		d.refreshStatus(s)
+		return answerLabel(it) + ": " + it.Draft
 	case "br":
 		d.askFor(s, it, "block", 0, fmt.Sprintf("✍️ Type your answer to %s. /cancel to stop.", answerLabel(it)))
 	}
@@ -128,23 +120,25 @@ func (d *Daemon) onBlock(s *session, it *item, op string) string {
 func drafts(s *session) []*item {
 	var out []*item
 	for _, it := range s.Items {
-		if it.Kind == ipc.KindBlock && it.Draft != "" && !it.sending {
+		if it.Kind == ipc.KindBlock && it.Draft != "" && !it.sending && !it.Sent {
 			out = append(out, it)
 		}
 	}
 	return out
 }
 
-// refreshStatus shows the answers collected for the session's questions,
-// with 📤 Send, in one message it keeps up to date.
+// refreshStatus brings every message that shows the session's questions up
+// to date: their cards, and the answers so far.
 func (d *Daemon) refreshStatus(s *session) { d.showStatus(s, false) }
 
-// showStatus is refreshStatus; with fresh, the status comes as a new
-// message, below what the owner just typed.
+// showStatus is refreshStatus; with fresh, the answers so far come with
+// 📤 Send in a new message, below what the owner just typed. The card may be
+// far up by then.
 func (d *Daemon) showStatus(s *session, fresh bool) {
+	d.refreshCards(s)
 	var open []*item
 	for _, it := range s.Items {
-		if it.Kind == ipc.KindBlock {
+		if it.Kind == ipc.KindBlock && !it.Sent {
 			open = append(open, it)
 		}
 	}
@@ -165,6 +159,9 @@ func (d *Daemon) showStatus(s *session, fresh bool) {
 			}
 		}
 		return
+	}
+	if msg == 0 && !fresh {
+		return // the card has 📤 Send
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "📝 %s · answers to send", s.ref())
@@ -229,14 +226,15 @@ func (d *Daemon) sendBlocks(s *session) string {
 	finish := func(note string) {
 		if msg > 0 {
 			d.edit(msg, view{note, nil})
-		} else {
-			d.reply(note, nil)
+		} else if slices.ContainsFunc(ready, func(it *item) bool { return !it.closed && s.cardOf(it.Num) == nil }) {
+			d.reply(note, nil) // no card says so
 		}
+		d.refreshCards(s)
 	}
 	if ok, why := d.canType(s); !ok {
 		if s.Pane == "" && s.Mailbox != "" {
 			for _, it := range ready {
-				it.AnsweredBy = "telegram"
+				it.AnsweredBy, it.Sent = "telegram", true
 			}
 			d.mailbox(s, text)
 			finish(fmt.Sprintf("📨 %s sent to %s through the mailbox:\n%s", plural(len(ready), "answer"), s.ref(), text))
@@ -258,6 +256,9 @@ func (d *Daemon) sendBlocks(s *session) string {
 			d.refreshStatus(s)
 			return
 		}
+		for _, it := range ready {
+			it.Sent = true
+		}
 		finish(fmt.Sprintf("📤 %s sent to %s:\n%s", plural(len(ready), "answer"), ref, text))
 	})
 	if !ok {
@@ -266,6 +267,7 @@ func (d *Daemon) sendBlocks(s *session) string {
 	for _, it := range ready {
 		it.sending, it.AnsweredBy = true, "telegram"
 	}
+	d.refreshCards(s)
 	d.notePhone(s.ID, text)
 	d.record("type", ref, text)
 	return ""
@@ -334,10 +336,4 @@ func (d *Daemon) questionsAnswered(s *session, prompt string) {
 		d.closeAt(s, i, note)
 	}
 	d.refreshStatus(s)
-}
-
-// isQuestion reports whether an item is a posted or a closing question. It
-// stays open until it is answered or dismissed, or its session ends.
-func isQuestion(it *item) bool {
-	return it.Kind == ipc.KindPost || it.Kind == ipc.KindBlock
 }

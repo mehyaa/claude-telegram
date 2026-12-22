@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,7 +23,18 @@ func (h *harness) turnEnds(reply string) {
 	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateIdle, Reply: reply})
 }
 
-func TestQuestionBlocks(t *testing.T) {
+const twoCard = "<b>❓ 1 · a · 2 questions</b>\n\n" +
+	"<b>Q16 Storage</b>\nSQLite or Postgres?\n➡️ SQLite: one file.\n\n" +
+	"<b>Q17 Name</b>\nwhat should the binary be called?\n➡️ ctg."
+
+// post is ctg mcp posting a question.
+func (h *harness) post(key, question string, options ...string) string {
+	h.t.Helper()
+	detail, _ := json.Marshal(map[string]any{"question": question, "options": options, "recommendation": "yes"})
+	return h.call(ipc.Request{Op: ipc.OpItemAdd, PID: 101, Item: &ipc.Item{Key: "post:" + key, Kind: ipc.KindPost, Summary: question, Detail: detail}}).Item
+}
+
+func TestQuestionCard(t *testing.T) {
 	h := newHarness(t).paired().start()
 	// The sent prompt stays on screen a while, so UserPromptSubmit arrives
 	// before the driver has seen it go, as in the live probe.
@@ -29,57 +42,213 @@ func TestQuestionBlocks(t *testing.T) {
 	h.register("aaaa1111", 101, "/work/a", st.pane.ID)
 
 	h.turnEnds(twoQuestions)
-	p16 := h.expect("❓ 1.1 · a · Q16 Storage: SQLite or Postgres?")
-	p17 := h.expect("❓ 1.2 · a · Q17 Name: what should the binary be called?")
-	if p16.Buttons()["✅ Accept"] != "ba:1.aaaa1111:1.1" || p16.Buttons()["✍️ Reply…"] != "br:1.aaaa1111:1.1" {
-		t.Fatalf("ping buttons %v", p16.Buttons())
+	card := h.expect(twoCard)
+	b := card.Buttons()
+	for label, data := range map[string]string{
+		"✅ Q16": "ba:1.aaaa1111:1.1", "✍️ Q16": "br:1.aaaa1111:1.1", "✅ Q17": "ba:1.aaaa1111:1.2",
+		"✅ Accept all": "ca:1.aaaa1111:1.1", "✖ Dismiss all": "cd:1.aaaa1111:1.1", "Open 1": "o:1.aaaa1111",
+	} {
+		if b[label] != data {
+			t.Fatalf("%s: %q in %v", label, b[label], b)
+		}
 	}
+	h.tg.Quiet(t, 200*time.Millisecond) // one message, and no idle ping on top
 
-	// Accept on the ping.
-	h.tg.Tap(owner, p16.MessageID, p16.Buttons()["✅ Accept"])
+	// Accept shows on the card itself.
+	h.tg.Tap(owner, card.MessageID, b["✅ Q16"])
 	if toast := h.tg.Answered(t); toast != "Accepted Q16" {
 		t.Fatalf("toast %q", toast)
 	}
-	status := h.expect("📝 1 a · answers to send\nQ16: As you recommended.\nQ17: (none yet)")
-	if status.Buttons()["📤 Send 1 answer"] != "bs:1.aaaa1111" {
-		t.Fatalf("status buttons %v", status.Buttons())
+	edited := h.tg.Next(t)
+	if edited.MessageID != card.MessageID || !strings.Contains(edited.Text, "✍️ Your answer: As you recommended.") || edited.Buttons()["📤 Send 1 answer"] != "bs:1.aaaa1111" {
+		t.Fatalf("after Accept: %+v %v", edited, edited.Buttons())
 	}
 
-	// Reply with text; the status comes again below it.
-	h.tg.Tap(owner, p17.MessageID, p17.Buttons()["✍️ Reply…"])
+	// A typed answer brings 📤 Send below it.
+	h.tg.Tap(owner, card.MessageID, b["✍️ Q17"])
 	h.tg.Answered(t)
 	h.expect("✍️ Type your answer to Q17. /cancel to stop.")
 	h.tg.Send(owner, "call it ctg,\nshort and plain")
-	old := h.tg.Next(t)
-	if old.MessageID != status.MessageID || old.Keyboard != nil {
-		t.Fatalf("the old status should lose its button: %+v", old)
-	}
-	status = h.expect("📝 1 a · answers to send\nQ16: As you recommended.\nQ17: call it ctg, short and plain")
+	status := h.until("the answers", hasPrefix("📝 1 a · answers to send\nQ16: As you recommended.\nQ17: call it ctg, short and plain"))
 
-	// Send types them as one message.
 	h.tg.Tap(owner, status.MessageID, status.Buttons()["📤 Send 2 answers"])
 	h.tg.Answered(t)
 	if out := st.outcome(t, 1); out["prompt"] != "Q16: As you recommended.\nQ17: call it ctg, short and plain" {
 		t.Fatalf("typed %v", out)
 	}
-	// UserPromptSubmit closes both, as live, while the driver may still be
-	// checking the screen.
 	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: "Q16: As you recommended.\nQ17: call it ctg, short and plain"})
-	var sentNote bool
-	for !sentNote {
+	var note, done bool
+	for !note || !done {
 		m := h.tg.Next(t)
-		switch {
-		// An edit of the status, or a new message if Send came before the
-		// status message's ID was in.
-		case strings.HasPrefix(m.Text, "📤 2 answers sent to 1 a:"):
-			if m.Keyboard != nil {
-				t.Fatalf("status keeps buttons: %+v", m)
-			}
-			sentNote = true
-		case m.MessageID == p16.MessageID && m.Text != "✅ 1.1 · a · answered from Telegram: As you recommended.",
-			m.MessageID == p17.MessageID && m.Text != "✅ 1.2 · a · answered from Telegram: call it ctg, short and plain":
-			t.Fatalf("ping closed as %q", m.Text)
+		if m.MessageID == status.MessageID && strings.HasPrefix(m.Text, "📤 2 answers sent to 1 a:") && m.Keyboard == nil {
+			note = true
 		}
+		if m.MessageID == card.MessageID && m.Keyboard == nil && strings.Contains(m.Text, "✅ Q16 Storage · answered from Telegram: As you recommended.") &&
+			strings.Contains(m.Text, "✅ Q17 Name · answered from Telegram: call it ctg, short and plain") {
+			done = true
+		}
+	}
+}
+
+func TestAcceptAll(t *testing.T) {
+	h := newHarness(t).paired().start()
+	st := h.stub("prompt", nil)
+	h.register("aaaa1111", 101, "/work/a", st.pane.ID)
+	h.turnEnds(twoQuestions + "\n❓ **Q18** - **Port**: which one?\n")
+	card := h.expectPrefix(owner, "<b>❓ 1 · a · 3 questions</b>")
+	if card.Buttons()["✅ Q18"] != "" {
+		t.Fatal("Q18 has no recommendation to accept")
+	}
+	h.tg.Tap(owner, card.MessageID, card.Buttons()["✅ Accept all"])
+	if toast := h.tg.Answered(t); toast != "Accepted 2" {
+		t.Fatalf("toast %q", toast)
+	}
+	card = h.tg.Next(t)
+	h.tg.Tap(owner, card.MessageID, card.Buttons()["📤 Send 2 answers"])
+	h.tg.Answered(t)
+	if out := st.outcome(t, 1); out["prompt"] != "Q16: As you recommended.\nQ17: As you recommended." {
+		t.Fatalf("typed %v", out)
+	}
+	// Until Claude Code takes them they can't be sent twice.
+	sent := h.until("sent", func(m fake.Sent) bool { return strings.Contains(m.Text, "📤 Sent, waiting for Claude Code") })
+	if sent.MessageID != card.MessageID || sent.Buttons()["✅ Q16"] != "" || sent.Buttons()["✍️ Q18"] == "" {
+		t.Fatalf("sent card %v", sent.Buttons())
+	}
+	h.tg.Quiet(t, 200*time.Millisecond)
+	h.tg.Tap(owner, card.MessageID, "bs:1.aaaa1111")
+	if toast := h.tg.Answered(t); toast != "No answers to send yet." {
+		t.Fatalf("toast %q", toast)
+	}
+}
+
+func TestPostedQuestionAskedAgain(t *testing.T) {
+	h := newHarness(t).paired().start()
+	h.register("aaaa1111", 101, "/work/a", "%1")
+	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: "go"})
+
+	// Posted, then repeated in the reply: one item, one message.
+	if num := h.post("1", "❓ **Q5** - **Squash**: squash the commits?", "yes", "no"); num != "1.1" {
+		t.Fatalf("item %q", num)
+	}
+	first := h.expect("<b>❓ 1.1 · a · Q5 Squash</b>\nsquash the commits?\n1. yes\n2. no\n➡️ yes")
+	h.turnEnds("Done.\n\n❓ **Q5** - **Squash**: shall I squash all of it?\n")
+	again := h.tg.Next(t)
+	if again.MessageID != first.MessageID || !strings.Contains(again.Text, "shall I squash all of it?\n1. yes\n2. no\n➡️ yes") {
+		t.Fatalf("%+v", again)
+	}
+	h.tg.Quiet(t, 200*time.Millisecond)
+
+	// With a new question beside it, the turn's questions move to one card.
+	h.turnEnds("❓ **Q5** - **Squash**: shall I squash all of it?\n\n❓ **Q6** - **Push**: push it?\n➡️ No.")
+	moved := h.tg.Next(t)
+	if moved.MessageID != first.MessageID || moved.Text != "↓ Asked again below" || moved.Keyboard != nil {
+		t.Fatalf("%+v", moved)
+	}
+	both := h.expectPrefix(owner, "<b>❓ 1 · a · 2 questions</b>\n\n<b>Q5 Squash</b>")
+	if both.Buttons()["Q5 no"] != "bo:1.aaaa1111:1.1:2" {
+		t.Fatalf("%v", both.Buttons())
+	}
+	h.tg.Tap(owner, both.MessageID, both.Buttons()["Q5 no"])
+	if toast := h.tg.Answered(t); toast != "Q5: no" {
+		t.Fatalf("toast %q", toast)
+	}
+	h.until("the option", func(m fake.Sent) bool { return strings.Contains(m.Text, "✍️ Your answer: no") })
+
+	// Without a number, the words tell.
+	h.post("2", "Should I delete the old branch now?")
+	h.until("the post", func(m fake.Sent) bool { return strings.HasPrefix(m.Text, "<b>❓ 1.3 · a</b>") })
+	h.turnEnds("❓ **Q7** - **Branch**: Should I delete the old branch now?\n➡️ Yes.")
+	named := h.tg.Next(t)
+	if !strings.HasPrefix(named.Text, "<b>❓ 1.3 · a · Q7 Branch</b>") {
+		t.Fatalf("%q", named.Text)
+	}
+
+	// A number used again for something else is news.
+	h.turnEnds("❓ **Q5** - **Port**: which port does the test server use?\n➡️ 8080.")
+	h.until("the new Q5", func(m fake.Sent) bool {
+		return m.MessageID > named.MessageID && strings.HasPrefix(m.Text, "<b>❓ 1.1 · a · Q5 Port</b>") && !strings.Contains(m.Text, "Your answer")
+	})
+}
+
+func TestLongCardsAreSplit(t *testing.T) {
+	h := newHarness(t).paired().start()
+	h.register("aaaa1111", 101, "/work/a", "%1")
+	var reply strings.Builder
+	for i := 1; i <= 11; i++ {
+		fmt.Fprintf(&reply, "❓ **Q%d** - **T%d**: %s <&> end%d?\n➡️ Yes.\n\n", i, i, strings.Repeat("word ", 40*i), i)
+	}
+	fmt.Fprintf(&reply, "❓ **Q12** - **T12**: %s\n➡️ Yes.\n", strings.Repeat("<<<< ", 2000))
+	h.turnEnds(reply.String())
+	seen := map[string]bool{}
+	for len(seen) < 12 {
+		m := h.tg.Next(t)
+		if n := units(m.Text); n > 4096 {
+			t.Fatalf("%d units", n)
+		}
+		for i := 1; i <= 12; i++ {
+			q := fmt.Sprintf("Q%d", i)
+			if m.Buttons()["✅ "+q] != "" || strings.Contains(m.Text, " · "+q+" T") {
+				if seen[q] {
+					t.Fatalf("%s twice", q)
+				}
+				if seen[q] = true; i < 12 && !strings.Contains(m.Text, fmt.Sprintf("&lt;&amp;&gt; end%d?", i)) {
+					t.Fatalf("%s is cut: %s", q, m.Text)
+				}
+			}
+		}
+	}
+}
+
+func TestCardSurvivesRestart(t *testing.T) {
+	h := newHarness(t).paired().start()
+	h.register("aaaa1111", 101, "/work/a", "%1")
+	h.turnEnds(twoQuestions)
+	card := h.expect(twoCard)
+	h.stop()
+	h.start()
+	h.tg.Tap(owner, card.MessageID, "dm:1.aaaa1111:1.1")
+	h.tg.Answered(t)
+	m := h.until("dismissed", func(m fake.Sent) bool { return strings.Contains(m.Text, "✖ Q16 Storage · dismissed") })
+	if m.MessageID != card.MessageID || !strings.Contains(m.Text, "what should the binary be called?") {
+		t.Fatalf("%+v", m)
+	}
+	h.call(ipc.Request{Op: ipc.OpEnd, SessionID: "aaaa1111"})
+	m = h.until("ended", func(m fake.Sent) bool { return strings.Contains(m.Text, "⏹ Q17 Name · session ended") })
+	if m.MessageID != card.MessageID || m.Keyboard != nil {
+		t.Fatalf("%+v", m)
+	}
+}
+
+// An answer that can't be typed says so on the card, and can be retried.
+func TestPostedAnswerRefused(t *testing.T) {
+	h := newHarness(t).paired()
+	h.cfgEdit = func(c *Config) { c.DriveWait = 300 * time.Millisecond }
+	h.start()
+	st := h.stub("prompt", nil)
+	h.register("aaaa1111", 101, "/work/a", st.pane.ID)
+	h.post("1", "Use SQLite?", "yes", "no")
+	card := h.expectPrefix(owner, "<b>❓ 1.1 · a</b>")
+	if err := st.pane.Literal("half a thought"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	h.tg.Tap(owner, card.MessageID, card.Buttons()["yes"])
+	h.tg.Answered(t)
+	m := h.until("refused", func(m fake.Sent) bool { return strings.Contains(m.Text, "⚠️ Not sent: ") })
+	if m.MessageID != card.MessageID || m.Buttons()["🔁 Retry"] == "" || !strings.Contains(m.Text, "Use SQLite?") {
+		t.Fatalf("%+v %v", m, m.Buttons())
+	}
+	if err := st.pane.Keys("C-u"); err != nil {
+		t.Fatal(err)
+	}
+	for range "half a thought" {
+		st.pane.Keys("BSpace")
+	}
+	h.tg.Tap(owner, card.MessageID, m.Buttons()["🔁 Retry"])
+	h.tg.Answered(t)
+	h.until("sent", func(m fake.Sent) bool { return strings.Contains(m.Text, "📤 Sent, waiting for Claude Code: yes") })
+	if out := st.outcome(t, 1); out["prompt"] != "[answer to 1.1] yes" {
+		t.Fatalf("typed %v", out)
 	}
 }
 
@@ -99,12 +268,9 @@ func TestQuestionsStayOpen(t *testing.T) {
 	h.call(ipc.Request{Op: ipc.OpRegister, Session: &ipc.Session{ID: "aaaa1111", PID: 101, Cwd: "/work/a", Pane: "%1", TmuxSocket: h.tmuxSocket, Transcript: path, Version: "2.1.308"}})
 	h.d.watch() // starts following at the end of the file
 	h.turnEnds(twoQuestions)
-	h.expectPrefix(owner, "❓ 1.1")
-	h.expectPrefix(owner, "❓ 1.2")
-	h.call(ipc.Request{Op: ipc.OpItemAdd, SessionID: "aaaa1111", Item: &ipc.Item{
-		Key: "post:test", Kind: ipc.KindPost, Summary: "Commit this?", Detail: []byte(`{"question":"Commit this?"}`),
-	}})
-	h.expectPrefix(owner, "❓ 1.3")
+	card := h.expect(twoCard)
+	h.post("test", "Commit this?")
+	h.expectPrefix(owner, "<b>❓ 1.3")
 
 	// A turn's end arrives twice, from the Stop hook and from the transcript.
 	// Then a background task starts a turn, which asks nothing, and the owner
@@ -122,14 +288,19 @@ func TestQuestionsStayOpen(t *testing.T) {
 	}
 	// One is asked again, reworded: the same item, and no second ping.
 	h.turnEnds("Still open:\n❓ **Q17** - **Name**: ctg or cctg?\n➡️ ctg.")
+	if m := h.tg.Next(t); m.MessageID != card.MessageID || !strings.Contains(m.Text, "ctg or cctg?") {
+		t.Fatalf("%+v", m)
+	}
 	h.tg.Quiet(t, 200*time.Millisecond)
 	h.tg.Send(owner, "/pending")
 	h.expect("ctg\n\n❓ 1.1 · a · Q16 Storage: SQLite or Postgres? · 4m ago\n❓ 1.2 · a · Q17 Name: ctg or cctg? · 4m ago\n❓ 1.3 · a · Commit this? · 4m ago")
 
 	// All answered in the terminal, in one line.
 	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: "Q16: Yes. Q17: cctg after all"})
-	h.until("closing Q16", hasPrefix("✅ 1.1 · a · answered in terminal: Yes."))
-	h.until("closing Q17", hasPrefix("✅ 1.2 · a · answered in terminal: cctg after all"))
+	h.until("closing both", func(m fake.Sent) bool {
+		return m.MessageID == card.MessageID && strings.Contains(m.Text, "✅ Q16 Storage · answered in terminal: Yes.") &&
+			strings.Contains(m.Text, "✅ Q17 Name · answered in terminal: cctg after all")
+	})
 	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: "1.3: go ahead"})
 	h.until("closing 1.3", hasPrefix("✅ 1.3 · a · answered in terminal: go ahead"))
 }
@@ -159,22 +330,18 @@ func TestDismissQuestions(t *testing.T) {
 	h.register("aaaa1111", 101, "/work/a", "%1")
 
 	h.turnEnds(twoQuestions)
-	p1 := h.expectPrefix(owner, "❓ 1.1 · a · Q16")
-	p2 := h.expectPrefix(owner, "❓ 1.2 · a · Q17")
-	if p1.Buttons()["✖ Dismiss"] != "dm:1.aaaa1111:1.1" || p2.Buttons()["✖ Dismiss"] != "dm:1.aaaa1111:1.2" {
-		t.Fatalf("missing dismiss button on ping: %v", p1.Buttons())
-	}
+	card := h.expect(twoCard)
 
-	// Dismiss 1.1 from the ping button.
-	h.tg.Tap(owner, p1.MessageID, "dm:1.aaaa1111:1.1")
+	// Dismiss 1.1 from the pending list.
+	h.tg.Tap(owner, card.MessageID, "dm:1.aaaa1111:1.1")
 	if toast := h.tg.Answered(t); toast != "Dismissed 1.1" {
 		t.Fatalf("toast %q", toast)
 	}
 	edited := h.until("dismissed 1.1", func(m fake.Sent) bool {
-		return m.MessageID == p1.MessageID && m.Text == "✖ 1.1 · a · dismissed"
+		return m.MessageID == card.MessageID && strings.Contains(m.Text, "✖ Q16 Storage · dismissed")
 	})
-	if edited.Keyboard != nil {
-		t.Fatalf("dismissed ping should clear buttons: %+v", edited)
+	if b := edited.Buttons(); b["✅ Q16"] != "" || b["✅ Q17"] == "" || b["✖ Dismiss"] != "dm:1.aaaa1111:1.2" {
+		t.Fatalf("buttons after dismissing Q16: %v", b)
 	}
 
 	// /pending shows 1.2 and has ✖ Dismiss all.
@@ -188,7 +355,7 @@ func TestDismissQuestions(t *testing.T) {
 	h.tg.Tap(owner, pend.MessageID, "dma:a")
 	h.tg.Answered(t)
 	h.until("dismissed 1.2", func(m fake.Sent) bool {
-		return m.MessageID == p2.MessageID && m.Text == "✖ 1.2 · a · dismissed"
+		return m.MessageID == card.MessageID && strings.Contains(m.Text, "✖ Q17 Name · dismissed") && m.Keyboard == nil
 	})
 	h.tg.Send(owner, "/list")
 	list := h.until("list idle", func(m fake.Sent) bool {

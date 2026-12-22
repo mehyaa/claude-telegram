@@ -24,7 +24,9 @@ Push a message: call send_message with Markdown text to send it to the owner's p
 Questions in a reply: when a reply asks the owner to decide something, write each question as its own block:
 ❓ **Q<n>** - **<title>**: <question>
 ➡️ <your recommendation>
-Number them Q1, Q2, … across the conversation. The owner may answer them all in one message, as "Q16: … Q17: …".`
+Number them Q1, Q2, … across the conversation. The owner may answer them all in one message, as "Q16: … Q17: …".
+
+Every question stays open on the phone until it is answered, so ask each one once. When you do repeat one, keep its number: the phone then updates it instead of showing it twice. That holds for post_question too: start its question with the same "**Q<n>** - **<title>**: " when it has a number.`
 
 // Question is post_question's input.
 type Question struct {

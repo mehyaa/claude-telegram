@@ -566,6 +566,11 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		if req.Reply != "" {
 			d.replySeen(s, req.Reply, replay)
 		}
+		if req.State == ipc.StateIdle {
+			for _, it := range s.Items {
+				it.Posted = false // the turn it was posted in is over
+			}
+		}
 		d.noteIdle(s, replay)
 	case ipc.OpEnd:
 		d.end(req.SessionID)

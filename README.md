@@ -201,18 +201,23 @@ dialog, nothing is pressed and the item says to answer in the terminal. You
 can retry, or finish it from 📺 Screen. A Claude Code version that has not
 been checked is treated the same way. See [Versions](#versions).
 
-An answer to a posted question is typed as `[answer to 2.3] …`. A terminal
-message that starts with the item number closes it too.
+A posted question arrives at once, on a card with its options, ✅ Accept (the
+recommendation), and ✍️ Reply. A tap answers it, typed as
+`[answer to 2.3] …`. A terminal message that starts with the item number
+closes it too.
 
-A closing question offers ✅ Accept (the recommendation) and ✍️ Reply.
-📤 Send types the collected answers as one message, one line each
-(`Q16: …`). Typing that at the terminal answers it too, and one line can
-hold several: `Q16: yes. Q17: no.` `ctg mcp` teaches the model this shape.
+The closing questions of a turn arrive together on one card, with ✅ and ✍️
+for each and ✅ Accept all. Answers are collected until 📤 Send types them as
+one message, one line each (`Q16: …`). Typing that at the terminal answers
+them too, and one line can hold several: `Q16: yes. Q17: no.` `ctg mcp`
+teaches the model this shape. The card is edited as you go, and shows how
+each question ended. Questions that do not fit one message get another card.
 
 A posted or closing question stays open until it is answered or dismissed,
 or its session ends. A turn that ends without repeating it does not close
 it, and neither does a prompt that does not name it. When the model asks the
-same number again, the item is updated and there is no second ping.
+same number again, posted or in a reply, the item is updated and there is no
+second ping. A number that now stands for a different question does ping.
 
 `/dismiss [num|n|all]` closes items without answering. ✖ Dismiss is on each
 card, and Dismiss all is on the pending list whenever something is waiting.

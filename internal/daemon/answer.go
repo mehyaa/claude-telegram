@@ -68,12 +68,6 @@ func hasPreview(in askInput) bool {
 	return false
 }
 
-type postInput struct {
-	Question       string   `json:"question"`
-	Options        []string `json:"options"`
-	Recommendation string   `json:"recommendation"`
-}
-
 func detailString(raw json.RawMessage, field string) string {
 	var m map[string]any
 	json.Unmarshal(raw, &m)
@@ -274,24 +268,18 @@ func (d *Daemon) itemView(s *session, it *item) view {
 				fmt.Fprintf(&b, "✓ ✍️ %s\n", picks[qi].Other)
 			}
 		}
-	case ipc.KindPost:
-		var p postInput
-		json.Unmarshal(it.Detail, &p)
-		b.WriteString(p.Question)
-		for oi, o := range p.Options {
-			fmt.Fprintf(&b, "\n%d. %s", oi+1, o)
-		}
-		if p.Recommendation != "" {
-			b.WriteString("\n➡️ " + p.Recommendation)
+	case ipc.KindPost, ipc.KindBlock:
+		if n := parseBlock(it).name(); n != "" {
+			b.WriteString(n + "\n")
 		}
 	default:
 		b.WriteString(it.Summary)
 	}
 	text := strings.TrimRight(b.String(), "\n")
-	if it.Kind == ipc.KindBlock {
-		text = d.blockView(s, it)
-	}
 	text = htmlCard(text)
+	if isQuestion(it) {
+		text += "\n" + d.mask(s, questionHTML(it, questionMax))
+	}
 	back := row(button("✖ Dismiss", d.itemData("dm", s, it)), button("« Pending", "p:"+s.scope()))
 	if it.sending {
 		return view{text + "\n\n⏳ Answering from Telegram…", keyboard(back)}
@@ -355,25 +343,8 @@ func (d *Daemon) itemView(s *session, it *item) view {
 		if !immediate(it) && complete(it) {
 			rows = append(rows, row(button("📤 Send", d.itemData("qs", s, it))))
 		}
-	case ipc.KindPost:
-		var p postInput
-		json.Unmarshal(it.Detail, &p)
-		var r []telegram.InlineKeyboardButton
-		for oi, o := range p.Options {
-			r = append(r, button(telegram.Clip(o, 40), d.itemData("po", s, it, oi+1)))
-			if len(r) == 2 {
-				rows, r = append(rows, r), nil
-			}
-		}
-		if len(r) > 0 {
-			rows = append(rows, r)
-		}
-		if p.Recommendation != "" {
-			rows = append(rows, row(button("✅ Accept the recommendation", d.itemData("pk", s, it))))
-		}
-		rows = append(rows, row(button("✍️ Reply…", d.itemData("px", s, it))))
-	case ipc.KindBlock:
-		rows = append(rows, d.blockButtons(s, it)...)
+	case ipc.KindPost, ipc.KindBlock:
+		rows = append(rows, d.questionButtons(s, it, false)...)
 		if n := len(drafts(s)); n > 0 {
 			rows = append(rows, row(button("📤 Send "+plural(n, "answer"), "bs:"+s.scope())))
 		}
@@ -392,6 +363,10 @@ func immediate(it *item) bool {
 // showItem shows an item's view: in message msg, or in a new message when
 // msg is 0. The item remembers the message, so closing it updates it too.
 func (d *Daemon) showItem(s *session, it *item, msg int64) {
+	if s.cardAt(msg) != nil {
+		d.refreshCards(s) // the button was on its card
+		return
+	}
 	v := d.itemView(s, it)
 	if msg != 0 {
 		it.addView(msg)
@@ -452,7 +427,7 @@ func (d *Daemon) onItem(q *telegram.CallbackQuery, parts []string) string {
 	}
 	if why := d.whyNotAnswer(s, it); why != "" {
 		d.showItem(s, it, msg)
-		return "Answer it in the terminal."
+		return telegram.Clip("Answer it in the terminal: "+why, 190)
 	}
 	arg := func(i int) int {
 		if len(parts) <= i {
@@ -509,20 +484,18 @@ func (d *Daemon) onItem(q *telegram.CallbackQuery, parts []string) string {
 		}
 		d.sendAnswers(s, it)
 	case "po":
-		var p postInput
-		json.Unmarshal(it.Detail, &p)
+		p := parseBlock(it)
 		if oi := arg(3); oi >= 1 && oi <= len(p.Options) {
 			d.reply1(s, it, p.Options[oi-1])
 		}
 	case "pk":
-		var p postInput
-		json.Unmarshal(it.Detail, &p)
+		p := parseBlock(it)
 		d.reply1(s, it, "Go with your recommendation: "+p.Recommendation)
 	case "px":
 		d.askFor(s, it, "reply", 0, "✍️ Type your answer to "+it.Num+". /cancel to stop.")
-	case "ba", "br":
-		toast := d.onBlock(s, it, op)
-		if op == "ba" && slices.Contains(it.views, msg) {
+	case "ba", "bo", "br":
+		toast := d.onBlock(s, it, op, arg(3))
+		if op != "br" && slices.Contains(it.views, msg) {
 			d.showItem(s, it, msg)
 		}
 		return toast
@@ -645,12 +618,15 @@ func (d *Daemon) answer(s *session, it *item, what string, f func(*drive.Driver)
 			for _, msg := range it.views {
 				d.showItem(s, it, msg)
 			}
+			d.refreshCards(s)
 			var me *drive.MismatchError
 			if errors.As(err, &me) && me.Sent {
 				d.showScreen(s, 0, fmt.Sprintf("⚠️ %s · %s · answer in the terminal: %s.", it.Num, s.label(), it.Blocked))
 			}
 			return
 		}
+		it.Sent = isQuestion(it)
+		d.refreshCards(s)
 		d.editViews(it, fmt.Sprintf("📤 %s · %s · sent from Telegram (%s). Waiting for Claude Code.", it.Num, s.label(), what))
 	})
 	if !ok {
@@ -660,6 +636,7 @@ func (d *Daemon) answer(s *session, it *item, what string, f func(*drive.Driver)
 	it.sending, it.AnsweredBy, it.Blocked = true, "telegram", ""
 	it.replay, it.replayWhat = f, what
 	d.record("answer", s.ref(), it.Num+" "+what)
+	d.refreshCards(s)
 	d.editViews(it, fmt.Sprintf("⏳ %s · %s · answering from Telegram (%s)…", it.Num, s.label(), what))
 }
 
@@ -776,10 +753,12 @@ func (d *Daemon) cmdDismiss(args []string) {
 // reply1 answers a non-blocking question by typing "[answer to 2.3] …"
 // into the prompt (Q21), or through the mailbox for a session not in tmux.
 func (d *Daemon) reply1(s *session, it *item, text string) {
+	it.Draft = oneLine(text)
 	msg := fmt.Sprintf("[answer to %s] %s", it.Num, text)
 	if ok, _ := d.canType(s); !ok && s.Mailbox != "" {
-		it.AnsweredBy = "telegram"
+		it.AnsweredBy, it.Sent = "telegram", true
 		d.mailbox(s, msg)
+		d.refreshCards(s)
 		d.editViews(it, fmt.Sprintf("📨 %s · %s · answered from Telegram through the mailbox.", it.Num, s.label()))
 		return
 	}

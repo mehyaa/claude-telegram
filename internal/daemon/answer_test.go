@@ -427,8 +427,11 @@ func TestPostQuestion(t *testing.T) {
 	if resp.Item != "1.1" {
 		t.Fatalf("item %q", resp.Item)
 	}
-	ping := h.expect("❓ 1.1 · a · Use SQLite?")
-	h.tg.Tap(owner, ping.MessageID, ping.Buttons()["Answer"])
+	ping := h.expect("<b>❓ 1.1 · a</b>\nUse SQLite?\n1. yes\n2. no\n➡️ yes: one file")
+	if ping.Buttons()["yes"] == "" || ping.Buttons()["✅ Accept"] == "" || ping.Buttons()["✍️ Reply…"] == "" {
+		t.Fatalf("%v", ping.Buttons())
+	}
+	h.tg.Tap(owner, ping.MessageID, "a:1.aaaa1111:1.1") // the view from /pending
 	v := h.tg.Next(t)
 	h.tg.Answered(t)
 	if v.Text != "ctg\n\n<b>❓ 1.1 · a</b>\nUse SQLite?\n1. yes\n2. no\n➡️ yes: one file" {
@@ -448,7 +451,7 @@ func TestPostQuestion(t *testing.T) {
 	// Answered in the terminal instead: "1.2 no thanks".
 	h.call(ipc.Request{Op: ipc.OpItemAdd, PID: 101, Item: &ipc.Item{Key: "post:2", Kind: ipc.KindPost, Summary: "Rename it?", Detail: detail}})
 	// Closing 1.1 edited its open view as well as its ping.
-	ping2 := h.until("pinging 1.2", hasPrefix("❓ 1.2"))
+	ping2 := h.until("pinging 1.2", hasPrefix("<b>❓ 1.2"))
 	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: "1.2 no thanks"})
 	h.until("closing 1.2", func(m fake.Sent) bool {
 		return m.MessageID == ping2.MessageID && m.Text == "✅ 1.2 · a · answered in terminal: no thanks"
