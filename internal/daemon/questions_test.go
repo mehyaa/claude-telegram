@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,34 +83,78 @@ func TestQuestionBlocks(t *testing.T) {
 	}
 }
 
-func TestQuestionsAskedAgainOrDropped(t *testing.T) {
+func TestQuestionsStayOpen(t *testing.T) {
 	h := newHarness(t).paired().start()
-	h.register("aaaa1111", 101, "/work/a", "%1")
+	path := filepath.Join(filepath.Dir(h.paths.Socket), "t.jsonl")
+	line := func(l string) {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(l + "\n")
+		f.Close()
+	}
+	line(`{"type":"system","subtype":"turn_duration"}`)
+	h.spawn(101)
+	h.call(ipc.Request{Op: ipc.OpRegister, Session: &ipc.Session{ID: "aaaa1111", PID: 101, Cwd: "/work/a", Pane: "%1", TmuxSocket: h.tmuxSocket, Transcript: path, Version: "2.1.308"}})
+	h.d.watch() // starts following at the end of the file
 	h.turnEnds(twoQuestions)
-	p16 := h.expectPrefix(owner, "❓ 1.1")
+	h.expectPrefix(owner, "❓ 1.1")
 	h.expectPrefix(owner, "❓ 1.2")
+	h.call(ipc.Request{Op: ipc.OpItemAdd, SessionID: "aaaa1111", Item: &ipc.Item{
+		Key: "post:test", Kind: ipc.KindPost, Summary: "Commit this?", Detail: []byte(`{"question":"Commit this?"}`),
+	}})
+	h.expectPrefix(owner, "❓ 1.3")
 
-	// The next reply asks Q17 again, reworded, and not Q16.
+	// A turn's end arrives twice, from the Stop hook and from the transcript.
+	// Then a background task starts a turn, which asks nothing, and the owner
+	// says something else.
+	h.turnEnds("Asked.")
+	line(`{"type":"system","subtype":"turn_duration"}`)
+	h.d.watch()
+	for _, p := range []string{"<task-notification>\nQ16: done\n</task-notification>", "how is it going?"} {
+		h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: p})
+		h.advance(2 * time.Minute)
+		h.turnEnds("Nothing to ask.")
+		line(`{"type":"system","subtype":"turn_duration"}`)
+		h.d.watch()
+		h.expect("💤 1 · a · ❓ 3 waiting")
+	}
+	// One is asked again, reworded: the same item, and no second ping.
 	h.turnEnds("Still open:\n❓ **Q17** - **Name**: ctg or cctg?\n➡️ ctg.")
-	h.until("dropping Q16", func(m fake.Sent) bool {
-		return m.MessageID == p16.MessageID && m.Text == "✅ 1.1 · a · no longer asked"
-	})
-	h.tg.Quiet(t, 200*time.Millisecond) // no second ping for Q17
+	h.tg.Quiet(t, 200*time.Millisecond)
 	h.tg.Send(owner, "/pending")
-	h.expect("ctg\n\n❓ 1.2 · a · Q17 Name: ctg or cctg? · now")
+	h.expect("ctg\n\n❓ 1.1 · a · Q16 Storage: SQLite or Postgres? · 4m ago\n❓ 1.2 · a · Q17 Name: ctg or cctg? · 4m ago\n❓ 1.3 · a · Commit this? · 4m ago")
 
-	// Answered in the terminal, by its label.
-	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: "Q17: cctg after all"})
+	// All answered in the terminal, in one line.
+	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: "Q16: Yes. Q17: cctg after all"})
+	h.until("closing Q16", hasPrefix("✅ 1.1 · a · answered in terminal: Yes."))
 	h.until("closing Q17", hasPrefix("✅ 1.2 · a · answered in terminal: cctg after all"))
-
-	// A reply without blocks leaves nothing pending.
-	h.turnEnds("Q? blocks:\n❓ Should I squash?\n➡️ No.")
-	h.expectPrefix(owner, "❓ 1.3 · a · Should I squash?")
-	h.turnEnds("Done, nothing to ask.")
-	h.until("dropping 1.3", hasPrefix("✅ 1.3 · a · no longer asked"))
+	h.call(ipc.Request{Op: ipc.OpUpdate, SessionID: "aaaa1111", State: ipc.StateBusy, Prompt: "1.3: go ahead"})
+	h.until("closing 1.3", hasPrefix("✅ 1.3 · a · answered in terminal: go ahead"))
 }
 
-func TestDismissQuestionAndPostQuestionLifecycle(t *testing.T) {
+func TestParseAnswers(t *testing.T) {
+	for _, c := range []struct {
+		prompt string
+		want   []answer
+	}{
+		{"Q16: yes\nQ17: call it ctg", []answer{{"Q16", "yes"}, {"Q17", "call it ctg"}}},
+		{"Q1: Yes. Q2: As you recommend. Q3: No", []answer{{"Q1", "Yes."}, {"Q2", "As you recommend."}, {"Q3", "No"}}},
+		{"q1) yes\nand push it\n\nQ2 - no", []answer{{"Q1", "yes and push it"}, {"Q2", "no"}}},
+		{"1.3: go ahead", []answer{{"1.3", "go ahead"}}},
+		{"Q4:", []answer{{"Q4", ""}}},
+		{"I'm not sure about Q3: say more", nil},
+		{"Q3 is unclear to me", nil},
+		{"how is it going?", nil},
+	} {
+		if got := parseAnswers(c.prompt); !slices.Equal(got, c.want) {
+			t.Errorf("%q: %q, want %q", c.prompt, got, c.want)
+		}
+	}
+}
+
+func TestDismissQuestions(t *testing.T) {
 	h := newHarness(t).paired().start()
 	h.register("aaaa1111", 101, "/work/a", "%1")
 
@@ -150,21 +197,4 @@ func TestDismissQuestionAndPostQuestionLifecycle(t *testing.T) {
 	if strings.Contains(list.Text, "❓") {
 		t.Fatalf("session should not have ❓ after dismissing all: %s", list.Text)
 	}
-
-	// A post_question (closing question) auto-closes when a subsequent turn finishes.
-	h.call(ipc.Request{Op: ipc.OpItemAdd, SessionID: "aaaa1111", Item: &ipc.Item{
-		Key: "post:test", Kind: ipc.KindPost, Summary: "Want me to commit this?", Detail: []byte(`{"question":"Want me to commit this?"}`),
-	}})
-	postPing := h.until("post ping", func(m fake.Sent) bool { return strings.Contains(m.Text, "1.3") })
-	// The turn that added the post_question ends first: it stays open.
-	h.turnEnds("Want me to commit this?")
-	h.tg.Send(owner, "/pending")
-	if got := h.tg.Next(t).Text; !strings.Contains(got, "1.3") {
-		t.Fatalf("post_question should survive its own turn end: %s", got)
-	}
-	// The next turn ends without asking it again: it closes automatically.
-	h.turnEnds("Committed and pushed.")
-	h.until("closing post_question", func(m fake.Sent) bool {
-		return m.MessageID == postPing.MessageID && m.Text == "✅ 1.3 · a · no longer asked"
-	})
 }

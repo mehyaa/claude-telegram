@@ -94,10 +94,29 @@ func (s *session) taskSummary() string {
 }
 
 // settled is the idle that pings: the turn has ended, no dialog is open,
-// and no background work is running. A scheduled wake-up still counts (Q82).
+// and no background work is running. A scheduled wake-up still counts (Q82),
+// and so do open questions, which can outlive many turns.
 func (s *session) settled() bool {
-	return !s.Busy && !s.hasDialog() && !s.hasWork() && len(s.Items) == 0
+	return !s.Busy && !s.hasDialog() && !s.hasWork()
 }
+
+// waiting is how many questions are open, as a ping puts it.
+func (s *session) waiting() string {
+	n := 0
+	for _, it := range s.Items {
+		if isQuestion(it) {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" · ❓ %d waiting", n)
+}
+
+// askedJustNow is how long a question's ping stands in for the idle ping:
+// a turn that ends by asking doesn't need both.
+const askedJustNow = time.Minute
 
 // mark is the short state on a list button (Q57).
 func (s *session) mark() string {
@@ -254,7 +273,7 @@ func (d *Daemon) noteIdle(s *session, quiet bool) {
 		}
 		return
 	}
-	if !d.pingsOn(s) || d.pingsMuted(s) || d.atTerminal(s) {
+	if !d.pingsOn(s) || d.pingsMuted(s) || d.atTerminal(s) || d.now().Sub(s.AskedAt) < askedJustNow {
 		s.Pinged = true
 		return
 	}
@@ -263,7 +282,7 @@ func (d *Daemon) noteIdle(s *session, quiet bool) {
 	if s.Crons > 0 {
 		text = "💤⏰ " + s.titled()
 	}
-	d.reply(text, keyboard(row(button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()))))
+	d.reply(text+s.waiting(), keyboard(row(button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()))))
 }
 
 // atTerminal is the skip: the turn was typed in the terminal and that tmux
@@ -309,7 +328,7 @@ func (d *Daemon) remind() {
 		if d.now().Sub(s.IdleAt) < reminderAfter[s.RemindAt] {
 			continue
 		}
-		d.reply(fmt.Sprintf("💤 %s · %s", s.titled(), reminderLabel[s.RemindAt]), nil)
+		d.reply(fmt.Sprintf("💤 %s · %s%s", s.titled(), reminderLabel[s.RemindAt], s.waiting()), nil)
 		s.RemindAt++
 	}
 }

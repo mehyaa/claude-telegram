@@ -63,8 +63,8 @@ func blockSummary(b blocks.Block) string {
 }
 
 // replySeen turns the ❓ blocks of a turn's last reply into pending items
-// (Q22). A question asked again keeps its item; one from an earlier reply
-// that isn't asked again is closed.
+// (Q22). A question asked again keeps its item. One that isn't stays open:
+// turns also start and end for reasons that have nothing to do with it.
 func (d *Daemon) replySeen(s *session, reply string, replay bool) {
 	keep := map[string]bool{}
 	for _, b := range blocks.Parse(reply) {
@@ -79,17 +79,6 @@ func (d *Daemon) replySeen(s *session, reply string, replay bool) {
 			continue
 		}
 		d.addItem(s, ipc.Item{Key: key, Kind: ipc.KindBlock, Summary: blockSummary(b), Detail: detail}, time.Time{}, replay)
-	}
-	for i := len(s.Items) - 1; i >= 0; i-- {
-		it := s.Items[i]
-		switch {
-		case it.Kind == ipc.KindBlock && !keep[it.Key] && !it.sending:
-			d.closeWith(s, i, fmt.Sprintf("✅ %s · %s · no longer asked", it.Num, s.label()))
-		case it.Kind == ipc.KindPost && it.TurnSeen && !it.sending:
-			d.closeWith(s, i, fmt.Sprintf("✅ %s · %s · no longer asked", it.Num, s.label()))
-		case it.Kind == ipc.KindPost:
-			it.TurnSeen = true
-		}
 	}
 	d.refreshStatus(s)
 }
@@ -283,30 +272,72 @@ func (d *Daemon) sendBlocks(s *session) string {
 }
 
 var (
-	qLineRE   = regexp.MustCompile(`^\s*(Q\d+)\s*:\s*(.*)$`)
-	numLineRE = regexp.MustCompile(`^\s*(\d+\.\d+)\s*:\s*(.*)$`)
+	// A line that answers questions starts with one: "Q16: …", "1.2: …".
+	answerLineRE = regexp.MustCompile(`(?i)^\s*(Q\d+|\d+\.\d+)(?:\s*[:.)]|\s+[-–—])(?:\s+|$)`)
+	// More can follow on that line: "Q1: Yes. Q2: No."
+	moreAnswersRE = regexp.MustCompile(`(?i)\s(Q\d+)\s*:(?:\s+|$)`)
 )
 
-// questionsAnswered closes the questions a prompt answers line by line,
-// "Q16: …", whether Send typed it or the owner did (Q22).
-func (d *Daemon) questionsAnswered(s *session, prompt string) {
-	for _, line := range strings.Split(prompt, "\n") {
-		match := func(it *item) bool { return false }
-		var m []string
-		if m = qLineRE.FindStringSubmatch(line); m != nil {
-			match = func(it *item) bool { return it.Key == "block:"+m[1] }
-		} else if m = numLineRE.FindStringSubmatch(line); m != nil {
-			match = func(it *item) bool { return it.Kind == ipc.KindBlock && it.Num == m[1] }
-		} else {
-			continue
-		}
-		if i := slices.IndexFunc(s.Items, match); i >= 0 {
-			note := "answered"
-			if a := oneLine(m[2]); a != "" {
-				note += ": " + a
-			}
-			d.closeAt(s, i, note)
+// answer is what a prompt says to one question.
+type answer struct{ name, text string } // name is "Q16", or "1.2"
+
+// parseAnswers finds the answers in a prompt. Lines below one belong to it.
+func parseAnswers(prompt string) []answer {
+	var out []answer
+	add := func(text string) {
+		if n := len(out); n > 0 {
+			out[n-1].text += " " + text
 		}
 	}
+	for _, line := range strings.Split(prompt, "\n") {
+		m := answerLineRE.FindStringSubmatchIndex(line)
+		if m == nil {
+			add(line)
+			continue
+		}
+		out = append(out, answer{name: strings.ToUpper(line[m[2]:m[3]])})
+		rest := line[m[1]:]
+		for {
+			m := moreAnswersRE.FindStringSubmatchIndex(rest)
+			if m == nil {
+				break
+			}
+			add(rest[:m[0]])
+			out = append(out, answer{name: strings.ToUpper(rest[m[2]:m[3]])})
+			rest = rest[m[1]:]
+		}
+		add(rest)
+	}
+	for i := range out {
+		out[i].text = oneLine(out[i].text)
+	}
+	return out
+}
+
+// questionsAnswered closes the questions a prompt answers by name, whether
+// Send typed it or the owner did (Q22). It names each: "Q16: …".
+func (d *Daemon) questionsAnswered(s *session, prompt string) {
+	if strings.Contains(prompt, "<task-notification>") {
+		return // from a background task, not from the owner
+	}
+	for _, a := range parseAnswers(prompt) {
+		i := slices.IndexFunc(s.Items, func(it *item) bool {
+			return isQuestion(it) && (it.Num == a.name || parseBlock(it).Label == a.name)
+		})
+		if i < 0 {
+			continue
+		}
+		note := "answered"
+		if a.text != "" {
+			note += ": " + a.text
+		}
+		d.closeAt(s, i, note)
+	}
 	d.refreshStatus(s)
+}
+
+// isQuestion reports whether an item is a posted or a closing question. It
+// stays open until it is answered or dismissed, or its session ends.
+func isQuestion(it *item) bool {
+	return it.Kind == ipc.KindPost || it.Kind == ipc.KindBlock
 }

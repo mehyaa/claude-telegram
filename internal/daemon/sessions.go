@@ -39,6 +39,7 @@ type session struct {
 	Tasks      []bgTask  `json:"tasks,omitempty"`       // background work still running (Q82)
 	Crons      int       `json:"crons,omitempty"`       // pending scheduled wake-ups
 	IdleAt     time.Time `json:"idle_at,omitzero"`      // when this idle stretch began
+	AskedAt    time.Time `json:"asked_at,omitzero"`     // when a question was last pinged
 	Pinged     bool      `json:"idle_pinged,omitempty"` // the one idle ping was sent or skipped
 	RemindAt   int       `json:"remind_at,omitempty"`   // next reminder index; -1 after the last line
 	Pings      *bool     `json:"pings,omitempty"`       // nil follows the global setting (Q58)
@@ -83,7 +84,6 @@ type item struct {
 	Draft      string          `json:"draft,omitempty"`       // a ❓ block's answer waiting for 📤 Send (Q22)
 	AnsweredBy string          `json:"answered_by,omitempty"` // "telegram" once Telegram has sent the answer
 	Blocked    string          `json:"blocked,omitempty"`     // why it must be answered in the terminal (Q17)
-	TurnSeen   bool            `json:"turn_seen,omitempty"`   // a turn has ended since this item was added
 
 	sending bool
 	closed  bool
@@ -299,6 +299,9 @@ func (d *Daemon) addItem(s *session, in ipc.Item, at time.Time, replay bool) *it
 	muted := d.noteMuted(s)
 	if !muted && !replay && d.chatID != 0 {
 		d.ping(s, it)
+		if isQuestion(it) {
+			s.AskedAt = d.now()
+		}
 	}
 	return it
 }

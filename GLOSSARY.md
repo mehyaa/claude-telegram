@@ -25,7 +25,7 @@ The single Telegram chat the bridge accepts.
 _Avoid_: Allowlist, login
 
 **Pending item**:
-An open ask from a session: a dialog, a posted question, or a closing question.
+An open ask from a session: a dialog, a posted question, or a closing question. A dialog closes with its turn. A question stays open until it is answered or dismissed, or its session ends.
 _Avoid_: Notification, alert
 
 **Dialog**:
@@ -57,7 +57,7 @@ A shell, monitor, or agent that keeps running after the turn that started it.
 _Avoid_: Job, task
 
 **Idle**:
-A session whose turn has ended and that has no background work running.
+A session whose turn has ended, with no dialog open and no background work running. It can still have questions open.
 _Avoid_: Done, finished
 
 **Answer in the terminal**:
