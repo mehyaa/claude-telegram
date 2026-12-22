@@ -51,7 +51,7 @@ const helpText = `ctg: your Claude Code sessions, from Telegram.
 /cancel drops the answer you were asked to type.
 /mute [n] [30m|2h|1d] stops pings for all sessions or session n, idle pings and reminders included. Without a duration the mute lasts until /unmute.
 /unmute [n] turns pings back on. Plain /unmute ends every mute.
-/settings turns idle pings and reminders on and off. A session shows ⚙️ working, ❓ waiting, 🐚 shell, 📡 monitor, 🤖 agent, 💤 idle, or 💤⏰ when it will wake itself. 🐚, 📡, and 🤖 also sit beside ⚙️ during a turn. An idle session pings once. The ping is skipped when the turn was typed in the terminal and that tmux client was used in the last minute. Reminders are off until /settings turns them on. ⋯ on a session sets that session's idle pings.
+/settings turns idle pings and reminders on and off. A session shows ⚙️ working, ❓ waiting, the icon of its background work, 💤 idle, or 💤⏰ when it will wake itself. An idle session pings once. With only a shell or a monitor left, it pings after 5 quiet minutes. The ping is skipped when the turn was typed in the terminal and that tmux client was used in the last minute. Reminders are off until /settings turns them on. ⋯ on a session sets that session's idle pings.
 /grep [n] text searches transcripts. n is a session that is running, and only counts when more text follows. Otherwise it searches every session from the last 30 days. Up to 10 hits, newest first. 📜 Around shows the five messages around a hit. 🔎 Search asks for the text.
 /status shows how long the bot has been up, its version, a newer release when there is one, the Claude Code versions in use, whether the hooks, MCP server, service and shell wrapper are installed, and the last error.
 /end [n] asks first. It says when a turn or background work is running, types /exit, and closes a claude-* tmux session that has no other windows. Otherwise it closes only the pane. A read-only session is removed from the list.
@@ -779,8 +779,14 @@ Session status
 🐚 shell — background shell running
 📡 monitor — background monitor running
 🤖 agent — background subagent running
+🕸 workflow — background workflow running
+👥 teammate — teammate working
+☁️ cloud session — cloud session running
+🔌 MCP task — background MCP task running
+🧵 other task — another kind of background work
 💤 idle — waiting for your next prompt
 💤⏰ idle (scheduled) — will wake itself on a timer
+💤 … still running — idle, with a shell or a monitor left
 
 Session flags
 → selected — plain text goes to this session

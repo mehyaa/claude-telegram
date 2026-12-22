@@ -50,6 +50,7 @@ type Config struct {
 	Verified   []string
 	DriveWait  time.Duration // how long the driver retries a screen check (Q17)
 	WatchEvery time.Duration // how often transcripts are read
+	SubsEvery  time.Duration // how often subagents' transcripts are read while a task of theirs runs
 	// FollowEvery is how often Follow sends what came in (Q2).
 	FollowEvery time.Duration
 	// ClientActive reports whether the tmux client for a pane was used in
@@ -146,6 +147,9 @@ func New(cfg Config) *Daemon {
 	}
 	if cfg.WatchEvery == 0 {
 		cfg.WatchEvery = time.Second
+	}
+	if cfg.SubsEvery == 0 {
+		cfg.SubsEvery = 5 * time.Second
 	}
 	if cfg.FollowEvery == 0 {
 		cfg.FollowEvery = 3 * time.Second
@@ -313,6 +317,11 @@ func (d *Daemon) tick() {
 	d.mu.Lock()
 	d.prune()
 	d.expireMutes()
+	for _, s := range d.st.Sessions {
+		if !s.IdleAt.IsZero() && !s.Pinged || !s.wokeAt.IsZero() {
+			d.noteIdle(s, false) // its wait may be over
+		}
+	}
 	d.remind()
 	if d.pair != nil && d.now().After(d.pair.expires) {
 		d.pair = nil
@@ -530,7 +539,7 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		case "":
 		case ipc.StateBusy:
 			s.Busy = true
-			s.woke = false
+			s.wokeAt = time.Time{}
 			s.Ran = true
 			if req.Prompt != "" {
 				s.TurnFrom = turnSource(d, s, req.Prompt)
@@ -539,7 +548,7 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 			}
 		case ipc.StateIdle:
 			s.Busy = false
-			s.woke = false
+			s.wokeAt = time.Time{}
 			s.Ran = true
 		default:
 			return fail("unknown state %q", req.State)

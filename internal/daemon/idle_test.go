@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -231,4 +233,127 @@ func TestMonitorStatusAndSummary(t *testing.T) {
 	if got := h.tg.Next(t).Text; !strings.Contains(got, "⚙️🐚📡 working") {
 		t.Fatalf("busy with shell+monitor:\n%s", got)
 	}
+}
+
+func TestShellsHoldThePingForFiveMinutes(t *testing.T) {
+	h := newHarness(t).paired().start()
+	h.register("aaaa1111", 101, "/work/a", "%1")
+	crons := 0
+	shell := []ipc.Task{{ID: "b1", Type: "shell", Description: "dev server"}}
+	turn := func(tasks []ipc.Task) {
+		h.setState("aaaa1111", ipc.StateBusy, nil, nil)
+		h.setState("aaaa1111", ipc.StateIdle, &tasks, &crons)
+	}
+	later := func(d time.Duration) {
+		h.advance(d)
+		h.d.tick()
+	}
+
+	turn(shell)
+	later(4 * time.Minute)
+	h.tg.Quiet(t, 100*time.Millisecond)
+	later(time.Minute)
+	h.expect("💤 1 · a · 🐚 1 shell still running")
+	later(time.Hour)
+	h.tg.Quiet(t, 100*time.Millisecond)
+
+	// The shell ends and starts a turn in time: only that turn's end pings.
+	turn(shell)
+	later(3 * time.Minute)
+	turn([]ipc.Task{})
+	h.expect("💤 1 · a")
+
+	// An agent will report back, however long it takes. So will the kinds
+	// ctg doesn't know.
+	for _, typ := range []string{"subagent", "workflow", "teammate", "cloud session", "MCP task", "new_kind"} {
+		turn(append(shell[:1:1], ipc.Task{ID: "x1", Type: typ}))
+		later(time.Hour)
+		h.tg.Quiet(t, 50*time.Millisecond)
+	}
+	turn([]ipc.Task{})
+	h.expect("💤 1 · a")
+}
+
+func TestTaskKinds(t *testing.T) {
+	h := newHarness(t).paired().start()
+	h.register("aaaa1111", 101, "/work/a", "%1")
+	crons := 0
+	var tasks []ipc.Task
+	for i, typ := range []string{"shell", "monitor", "subagent", "workflow", "teammate", "cloud session", "MCP task", "new_kind"} {
+		tasks = append(tasks, ipc.Task{ID: string(rune('a' + i)), Type: typ})
+	}
+	h.setState("aaaa1111", ipc.StateIdle, &tasks, &crons)
+	h.tg.Send(owner, "/list")
+	list := h.tg.Next(t)
+	if !strings.Contains(list.Text, "1 · a · 🐚📡🤖🕸👥☁️🔌🧵") {
+		t.Fatalf("%s", list.Text)
+	}
+	h.tg.Tap(owner, list.MessageID, "s:1.aaaa1111")
+	v := h.tg.Next(t)
+	h.tg.Answered(t)
+	if !strings.Contains(v.Text, "🐚 1 shell · 📡 1 monitor · 🤖 1 agent · 🕸 1 workflow · 👥 1 teammate · ☁️ 1 cloud session · 🔌 1 MCP task · 🧵 1 other task") {
+		t.Fatalf("%s", v.Text)
+	}
+	for _, k := range taskKinds {
+		if !strings.Contains(legendText, k.icon+" "+k.noun+" — ") {
+			t.Errorf("the legend lacks %s %s", k.icon, k.noun)
+		}
+	}
+}
+
+func TestTasksFromTranscripts(t *testing.T) {
+	h := newHarness(t).paired().start()
+	path := filepath.Join(filepath.Dir(h.paths.Socket), "t.jsonl")
+	side := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-1.jsonl")
+	os.MkdirAll(filepath.Dir(side), 0o700)
+	add := func(path, line string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(line + "\n")
+		f.Close()
+		h.advance(10 * time.Second)
+		h.d.watch()
+	}
+	tasks := func(want string) {
+		t.Helper()
+		h.d.mu.Lock()
+		defer h.d.mu.Unlock()
+		var got []string
+		for _, b := range h.d.byID("aaaa1111").Tasks {
+			got = append(got, b.ID+" "+b.Kind+" "+b.Desc)
+		}
+		if g := strings.Join(got, ", "); g != want {
+			t.Fatalf("tasks %q, want %q", g, want)
+		}
+	}
+	add(path, `{"type":"system","subtype":"turn_duration"}`)
+	h.spawn(101)
+	h.call(ipc.Request{Op: ipc.OpRegister, Session: &ipc.Session{ID: "aaaa1111", PID: 101, Cwd: "/work/a", Pane: "%1", TmuxSocket: h.tmuxSocket, Transcript: path, Version: "2.1.356"}})
+	h.d.watch()
+
+	add(path, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Monitor","input":{"command":"x","description":"CI runs"}}]}}`)
+	add(path, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]},"toolUseResult":{"taskId":"m1","timeoutMs":1,"persistent":true}}`)
+	tasks("m1 monitor CI runs")
+	add(path, `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event</summary>\n<event>ok</event>\n</task-notification>"}`)
+	tasks("m1 monitor CI runs")
+
+	// The Stop hook names a shell that a subagent started. Its end is only
+	// in the subagent's transcript.
+	add(side, `{"isSidechain":true,"type":"user","message":{"content":"go"}}`)
+	crons := 0
+	h.setState("aaaa1111", ipc.StateIdle, &[]ipc.Task{{ID: "m1", Type: "monitor"}, {ID: "s1", Type: "shell", Command: "make test"}}, &crons)
+	tasks("m1 monitor CI runs, s1 shell make test")
+	add(side, `{"isSidechain":true,"type":"user","message":{"content":"<task-notification>\n<task-id>s1</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>"}}`)
+	tasks("m1 monitor CI runs")
+	add(path, `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>m1</task-id>\n<status>completed</status>\n<summary>Monitor ended</summary>\n</task-notification>"}`)
+	tasks("")
+
+	// That was to start a turn. When none comes, the session is idle.
+	h.tg.Quiet(t, 100*time.Millisecond)
+	h.advance(time.Minute)
+	h.d.tick()
+	h.expect("💤 1 · a")
 }

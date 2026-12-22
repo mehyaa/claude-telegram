@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"io/fs"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,6 +33,8 @@ func (d *Daemon) watch() {
 	type job struct {
 		s    *session
 		tail *transcript.Tail
+		path string
+		subs time.Time // when set, look for ends in the subagents' transcripts written since
 	}
 	var jobs []job
 	d.mu.Lock()
@@ -38,6 +42,7 @@ func (d *Daemon) watch() {
 		if s.Transcript == "" {
 			continue
 		}
+		foreign := s.foreignSince()
 		if s.tail == nil {
 			if s.ReadTo > 0 {
 				// After a restart, carry on where the last run stopped.
@@ -47,7 +52,14 @@ func (d *Daemon) watch() {
 				s.tail = transcript.NewTail(s.Transcript, true)
 			}
 		}
-		jobs = append(jobs, job{s, s.tail})
+		if foreign.IsZero() {
+			s.subs = nil
+		} else if d.now().Sub(s.subsAt) < d.cfg.SubsEvery {
+			foreign = time.Time{}
+		} else {
+			s.subsAt = d.now()
+		}
+		jobs = append(jobs, job{s, s.tail, s.Transcript, foreign})
 	}
 	d.mu.Unlock()
 
@@ -61,6 +73,9 @@ func (d *Daemon) watch() {
 		var events []transcript.Event
 		for _, l := range lines {
 			events = append(events, transcript.Parse(l)...)
+		}
+		if !j.subs.IsZero() {
+			events = append(events, d.subagentEnds(j.s, j.path, j.subs)...)
 		}
 		d.mu.Lock()
 		if d.byID(j.s.ID) == j.s {
@@ -79,6 +94,55 @@ func (d *Daemon) watch() {
 	d.mu.Unlock()
 }
 
+// foreignSince is when the first of the running tasks that a subagent
+// started was seen, or zero when there are none. The end of such a task may
+// be only in the subagent's transcript.
+func (s *session) foreignSince() time.Time {
+	var first time.Time
+	for _, t := range s.Tasks {
+		if !t.Own && (first.IsZero() || t.Since.Before(first)) {
+			first = t.Since
+		}
+	}
+	return first
+}
+
+// subagentEnds reads what the session's subagents wrote and returns the
+// tasks that ended. Files untouched since shortly before since are skipped:
+// they can't say how a task ended that was running then. It runs without
+// the lock, like the reading of transcripts.
+func (d *Daemon) subagentEnds(s *session, path string, since time.Time) []transcript.Event {
+	if s.subs == nil {
+		s.subs = map[string]*transcript.Tail{}
+	}
+	var events []transcript.Event
+	filepath.WalkDir(strings.TrimSuffix(path, ".jsonl")+"/subagents", func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+			return nil
+		}
+		tail := s.subs[p]
+		if tail == nil {
+			if fi, err := e.Info(); err != nil || fi.ModTime().Before(since.Add(-time.Minute)) {
+				return nil
+			}
+			tail = transcript.NewTail(p, false)
+			s.subs[p] = tail
+		}
+		lines, err := tail.PollLines()
+		if err != nil {
+			d.cfg.Log.Warn("reading a subagent's transcript", "session", s.Num, "err", err)
+			return nil
+		}
+		for _, l := range lines {
+			for _, id := range transcript.TaskEnds(l) {
+				events = append(events, transcript.Event{Kind: transcript.SubagentTaskEnd, EndedID: id})
+			}
+		}
+		return nil
+	})
+	return events
+}
+
 const keepTools = 200
 
 // isDialog reports whether an item is a dialog on the screen, which can't
@@ -92,8 +156,9 @@ func (d *Daemon) apply(s *session, events []transcript.Event) {
 		switch e.Kind {
 		case transcript.ToolUse:
 			if s.toolKeys == nil || len(s.toolKeys) > keepTools {
-				s.toolKeys, s.toolNames = map[string]string{}, map[string]string{}
+				s.toolKeys, s.toolNames, s.toolDescs = map[string]string{}, map[string]string{}, map[string]string{}
 			}
+			s.toolDescs[e.ToolID] = detailString(e.Input, "description")
 			s.toolKeys[e.ToolID] = ipc.PermKey(e.ToolName, e.Input)
 			s.toolNames[e.ToolID] = e.ToolName
 			if e.StopID != "" {
@@ -109,7 +174,7 @@ func (d *Daemon) apply(s *session, events []transcript.Event) {
 				if s.toolNames[e.ToolID] == "Monitor" {
 					kind = "monitor"
 				}
-				d.startTask(s, e.StartID, kind)
+				d.startTask(s, e.StartID, kind, s.toolDescs[e.ToolID])
 			}
 			if id := s.stopIDs[e.ToolID]; id != "" {
 				delete(s.stopIDs, e.ToolID)
@@ -119,15 +184,17 @@ func (d *Daemon) apply(s *session, events []transcript.Event) {
 			}
 		case transcript.TaskEnd:
 			d.endTask(s, e.EndedID, true)
+		case transcript.SubagentTaskEnd:
+			d.endTask(s, e.EndedID, false)
 		case transcript.Interrupted:
 			d.closeDialogs(s, "interrupted")
 			s.Busy = false
-			s.woke = false
+			s.wokeAt = time.Time{}
 			s.Ran = true
 		case transcript.TurnEnd:
 			d.closeDialogs(s, "closed")
 			s.Busy = false
-			s.woke = false
+			s.wokeAt = time.Time{}
 			s.Ran = true
 		}
 	}

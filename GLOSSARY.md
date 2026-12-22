@@ -53,11 +53,11 @@ The paired chat's view of a session's screen, and the keys sent to that screen.
 _Avoid_: Screen share, remote control
 
 **Background work**:
-A shell, monitor, or agent that keeps running after the turn that started it.
+A shell, monitor, agent, workflow, teammate, cloud session, or MCP task that keeps running after the turn that started it. All but shells and monitors come back to the session when they are done.
 _Avoid_: Job, task
 
 **Idle**:
-A session whose turn has ended, with no dialog open and no background work running. It can still have questions open.
+A session whose turn has ended, with no dialog open and no background work that will come back to it. It can still have questions open. With a shell or a monitor running it counts as idle after 5 quiet minutes.
 _Avoid_: Done, finished
 
 **Answer in the terminal**:

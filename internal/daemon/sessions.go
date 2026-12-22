@@ -49,18 +49,24 @@ type session struct {
 	Files      []string  `json:"files,omitempty"` // uploads waiting for the next message (Q75)
 
 	tail      *transcript.Tail
-	toolKeys  map[string]string // tool_use_id → PermKey, from the transcript
-	toolNames map[string]string // tool_use_id → tool name
-	stopIDs   map[string]string // tool_use_id → task id, for TaskStop
-	woke      bool              // a task notification is about to start a turn
-	driving   bool              // keys are being pressed in its pane
-	secrets   []secret          // typed with 🔒 Secret; in memory only, to mask them
+	toolKeys  map[string]string           // tool_use_id → PermKey, from the transcript
+	toolNames map[string]string           // tool_use_id → tool name
+	stopIDs   map[string]string           // tool_use_id → task id, for TaskStop
+	wokeAt    time.Time                   // when a task's end was about to start a turn; zero once one runs
+	toolDescs map[string]string           // tool_use_id → its description, for the task it starts
+	subs      map[string]*transcript.Tail // the subagents' transcripts; only watch uses it
+	subsAt    time.Time                   // when they were last read
+	driving   bool                        // keys are being pressed in its pane
+	secrets   []secret                    // typed with 🔒 Secret; in memory only, to mask them
 }
 
-// bgTask is background work still running. Kind is "shell" or "agent".
+// bgTask is background work still running. Kind is a key of taskKinds.
 type bgTask struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
+	ID    string    `json:"id"`
+	Kind  string    `json:"kind"`
+	Desc  string    `json:"desc,omitempty"`
+	Since time.Time `json:"since,omitzero"`
+	Own   bool      `json:"own,omitempty"` // the session's own transcript showed it start; otherwise a subagent started it
 }
 
 // secret is text typed with 🔒 Secret. It may show on the screen or in the

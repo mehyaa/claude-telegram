@@ -142,11 +142,12 @@ branch.
 | 🐚 shell | a background shell is still running |
 | 📡 monitor | a background monitor is still running |
 | 🤖 agent | a background agent is still running |
-| 💤 idle | the turn has ended and nothing is still running |
+| 🕸 👥 ☁️ 🔌 🧵 | a workflow, a teammate, a cloud session, an MCP task, or another kind of background work is still running |
+| 💤 idle | the turn has ended, and no background work will come back to the session |
 | 💤⏰ | idle, and the session will wake itself |
 
-🐚, 📡, and 🤖 also sit beside ⚙️ during a turn, and they combine when more
-than one kind is left. The session view counts the active ones on their own
+The background icons also sit beside ⚙️ during a turn, and they combine when
+more than one kind is left. The session view counts the active ones on their own
 line. `/legend` lists every icon.
 
 A session that is not in tmux is read-only. Text and files still reach it,
@@ -159,7 +160,10 @@ A one-line ping arrives when a session needs you. Everything else waits
 until you ask for it.
 
 A session pings once when it becomes idle, including a turn that was waiting
-on background work. It says how many questions are waiting. That ping is
+on background work. It says how many questions are waiting. Agents,
+workflows, and other work that reports back hold the ping until it has. A
+shell or a monitor may never end, so with only those left the session pings
+after 5 quiet minutes and names what is still running. That ping is
 skipped when you typed the turn at the terminal and that tmux client was
 used in the last minute, and when a question was sent in the last minute. A
 session that will wake itself gets that first ping and no reminders.
