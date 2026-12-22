@@ -1,8 +1,10 @@
 // Package screen reads a Claude Code terminal, as `tmux capture-pane -p`
-// prints it, and tells which dialog is open or what the prompt box holds.
+// prints it, with -e or without, and tells which dialog is open or what the
+// prompt box holds.
 //
-// The layouts are the ones captured from Claude Code 2.1.308
-// (testdata/2.1.308). Only the bottom of the screen is read: dialogs and
+// The dialog layouts are the ones captured from Claude Code 2.1.308
+// (testdata/2.1.308). The prompt box and the mode line were checked on
+// 2.1.356 too. Only the bottom of the screen is read: dialogs and
 // the prompt box are drawn there, and the scrollback above can quote anything.
 package screen
 
@@ -25,6 +27,7 @@ type Screen struct {
 	Dialog *Dialog // nil when no dialog is open
 	Prompt *Prompt // nil when the prompt box isn't drawn
 	Busy   bool    // a turn is running ("esc to interrupt")
+	Mode   string  // the permission mode under the prompt box: manual, accept, plan, auto or bypass; empty when it isn't shown
 }
 
 // Prompt is the prompt box.
@@ -90,7 +93,7 @@ const (
 
 // Parse reads a screen.
 func Parse(text string) Screen {
-	raw := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	raw, bright := split(strings.TrimRight(text, "\n"))
 	lines := make([]string, len(raw))
 	for i, l := range raw {
 		raw[i] = strings.TrimRight(l, " ")
@@ -117,7 +120,7 @@ func Parse(text string) Screen {
 	case hasNear(lines, "Esc to cancel", 2):
 		s.Dialog = parsePermission(lines, floor)
 	default:
-		s.Prompt, s.Busy = parsePrompt(lines, raw, floor)
+		s.Prompt, s.Busy, s.Mode = parsePrompt(lines, raw, bright, floor)
 	}
 	return s
 }
@@ -346,23 +349,44 @@ func parsePlan(lines []string, floor int) *Dialog {
 // placeholders are drawn in the empty prompt box; nothing is typed.
 var placeholders = map[string]bool{"Press up to edit queued messages": true}
 
-func parsePrompt(lines, raw []string, floor int) (*Prompt, bool) {
+// modeRE is the mode under the prompt box: "⏸ plan mode on (shift+tab to cycle)".
+var modeRE = regexp.MustCompile(`^\s*(?:⏸|⏵⏵)\s+(manual mode|accept edits|plan mode|auto mode|bypass permissions) on\b`)
+
+var modeNames = map[string]string{
+	"manual mode": "manual", "accept edits": "accept", "plan mode": "plan", "auto mode": "auto", "bypass permissions": "bypass",
+}
+
+// parsePrompt reads the prompt box. bright is the screen without its dim
+// text, so a prompt Claude Code suggests doesn't count as typed.
+func parsePrompt(lines, raw, bright []string, floor int) (p *Prompt, busy bool, mode string) {
 	bottom := lastIndex(lines, floor, isTopRule)
 	if bottom < 1 {
-		return nil, false
+		return nil, false, ""
 	}
-	busy := false
 	for _, l := range lines[bottom+1:] {
 		if strings.Contains(l, "esc to interrupt") {
 			busy = true
 		}
+		if m := modeRE.FindStringSubmatch(l); m != nil {
+			mode = modeNames[m[1]]
+		}
 	}
 	top := lastIndex(lines[:bottom], floor, isTopRule)
 	if top < 0 || !strings.HasPrefix(raw[top+1], promptMark) {
-		return nil, busy
+		return nil, busy, mode
 	}
+	p = &Prompt{Text: boxText(bright[top+1 : bottom])}
+	if placeholders[boxText(raw[top+1:bottom])] {
+		p.Queued, p.Text = true, ""
+	}
+	return p, busy, mode
+}
+
+// boxText joins the lines of the prompt box, without its mark and indent.
+func boxText(lines []string) string {
 	var b strings.Builder
-	for i, l := range lines[top+1 : bottom] {
+	for i, l := range lines {
+		l = strings.TrimRight(strings.ReplaceAll(l, nbsp, " "), " ")
 		if i == 0 {
 			l = strings.TrimPrefix(strings.TrimPrefix(l, "❯"), " ")
 		} else {
@@ -371,9 +395,5 @@ func parsePrompt(lines, raw []string, floor int) (*Prompt, bool) {
 		}
 		b.WriteString(l)
 	}
-	p := &Prompt{Text: strings.TrimSpace(b.String())}
-	if placeholders[p.Text] {
-		p.Queued, p.Text = true, ""
-	}
-	return p, busy
+	return strings.TrimSpace(b.String())
 }

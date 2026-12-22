@@ -17,8 +17,8 @@ in [`GLOSSARY.md`](GLOSSARY.md). Decisions that are hard to undo are in
   The service step installs and starts `ctg` there.
 - A Telegram account, and a bot token from
   [@BotFather](https://t.me/BotFather).
-- Claude Code, as `claude` on `PATH`. The mcp step calls it. Automatic
-  answers need a version the probe has checked; see [Versions](#versions).
+- Claude Code, as `claude` on `PATH`. The mcp step calls it. Answering
+  a dialog needs a version the probe has checked; see [Versions](#versions).
 - tmux. The bot types into a session through it.
 - bash. The shell step sources the tmux wrapper from `~/.bashrc`.
 - Outbound HTTPS to `api.telegram.org`.
@@ -254,6 +254,11 @@ Text that is not a command goes to the selected session, named in the
 header. A busy session holds it until it can take it. You do not have to
 interrupt just to queue a follow-up.
 
+Before typing, the bot reads the screen. It types only into an empty prompt
+box, on any Claude Code version. The grey prompt Claude Code suggests there
+counts as empty. With a dialog open, or text you are typing at the terminal,
+nothing is pressed and the bot says why.
+
 `/interrupt <n> [text]` presses Esc, waits until the turn has stopped, then
 types the text.
 
@@ -283,8 +288,9 @@ other windows. Otherwise it closes only that pane. A read-only session is
 removed from the list. It is not killed.
 
 🔀 Mode (`/mode`) offers Manual, Accept edits, and Plan. Auto and bypass
-are never offered. A switch that would pass through auto waits until the
-session is idle.
+are never offered. The mode is read from the screen before and after each
+Shift+Tab, so the bot reports the mode it landed on. A switch that would
+pass through auto waits until the session is idle.
 
 ### Starting a session
 
@@ -331,15 +337,15 @@ and which keystroke was refused. Secret input is recorded as a length.
 Copies of outbound messages are kept for 14 days, with secrets masked.
 
 🩺 Status (`/status`) shows how long the daemon has been up, its version, a
-newer release when there is one, which Claude Code versions in use are not
-verified, whether the hooks, the posted-question server, the service, and
+newer release when there is one, which Claude Code versions in use need
+their dialogs answered in the terminal, whether the hooks, the posted-question server, the service, and
 the shell wrapper are installed and current, and the last Telegram or tmux
 error. ⬆️ Update from that view runs `ctg update`.
 
 ### Versions
 
-Keys are pressed only for a Claude Code version the probe has checked
-(2.1.308 so far). After an update, re-run the probe in `probe/` and add the
+Dialogs are answered with keys only on a Claude Code version the probe has
+checked (2.1.308 so far). Typing works on any version. After an update, re-run the probe in `probe/` and add the
 version to `~/.config/claude-telegram/verified-versions`, one per line.
 Until then that version's dialogs are answered in the terminal. 📺 Screen
 still works.

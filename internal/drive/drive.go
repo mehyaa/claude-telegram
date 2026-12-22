@@ -661,12 +661,7 @@ func (dr *Driver) Type(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("nothing to type")
 	}
-	if _, err := dr.await("an empty prompt", func(s screen.Screen) string {
-		if s.Dialog != nil || s.Prompt == nil || s.Prompt.Text != "" {
-			return describe(s)
-		}
-		return ""
-	}); err != nil {
+	if _, err := dr.await("an empty prompt", emptyPrompt); err != nil {
 		return err
 	}
 	var err error
@@ -705,37 +700,62 @@ func (dr *Driver) Type(text string) error {
 // which the step-3 live probe saw eat the first letter of the text.
 const escPause = 300 * time.Millisecond
 
-// ShiftTab presses Shift+Tab once and reads the screen afterwards (Q85).
-// A dialog means the press landed in the wrong place, so the caller stops.
-func (dr *Driver) ShiftTab() error {
-	s, err := dr.read()
+// modeCycle bounds the Shift+Tab presses: manual, accept edits, plan, auto,
+// bypass, and one to spare.
+const modeCycle = 6
+
+// Mode presses Shift+Tab until the line under the prompt box shows want
+// (Q85). It reads the mode before the first press and after each one, so
+// where it starts and where it lands come from the screen. ready decides,
+// from the mode it starts in, whether to go ahead. When want doesn't come up
+// it doesn't leave the session in auto or bypass (ADR 0003).
+func (dr *Driver) Mode(want string, ready func(from string) error) error {
+	s, err := dr.await("the mode under the prompt", noMode)
 	if err != nil {
 		return err
 	}
-	if s.Dialog != nil {
-		return fmt.Errorf("a dialog is open")
-	}
-	if err := dr.keys("BTab"); err != nil {
+	if err := ready(s.Mode); err != nil {
 		return err
 	}
-	s, err = dr.read()
-	if err != nil {
-		return err
-	}
-	if s.Dialog != nil {
-		return fmt.Errorf("a dialog is open")
+	for i := 0; s.Mode != want; i++ {
+		if i >= modeCycle && s.Mode != "auto" && s.Mode != "bypass" || i >= 2*modeCycle {
+			return fmt.Errorf("%s mode didn't come up; it is in %s mode now", want, s.Mode)
+		}
+		was := s.Mode
+		if err := dr.keys("BTab"); err != nil {
+			return err
+		}
+		if s, err = dr.await("the next mode", func(s screen.Screen) string {
+			if saw := noMode(s); saw != "" {
+				return saw
+			}
+			if s.Mode == was {
+				return "the same mode"
+			}
+			return ""
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// Slash types a slash command and Enter. It stops when a dialog is open.
-func (dr *Driver) Slash(cmd string) error {
-	s, err := dr.read()
-	if err != nil {
-		return err
+func noMode(s screen.Screen) string {
+	switch {
+	case s.Dialog != nil || s.Prompt == nil:
+		return describe(s)
+	case s.Mode == "":
+		return "a prompt that doesn't name the mode"
 	}
-	if s.Dialog != nil {
-		return fmt.Errorf("a dialog is open")
+	return ""
+}
+
+// Slash types a slash command and Enter. Like Type, it wants an empty prompt
+// box on the screen first: a dialog this version draws in a new way isn't
+// recognised as one, and Enter would answer it.
+func (dr *Driver) Slash(cmd string) error {
+	if _, err := dr.await("an empty prompt", emptyPrompt); err != nil {
+		return err
 	}
 	if err := dr.T.Literal(cmd); err != nil {
 		return err
@@ -747,12 +767,11 @@ func (dr *Driver) Slash(cmd string) error {
 	return dr.keys("Enter")
 }
 
-func (dr *Driver) read() (screen.Screen, error) {
-	text, err := dr.T.Capture()
-	if err != nil {
-		return screen.Screen{}, err
+func emptyPrompt(s screen.Screen) string {
+	if s.Dialog != nil || s.Prompt == nil || s.Prompt.Text != "" {
+		return describe(s)
 	}
-	return screen.Parse(text), nil
+	return ""
 }
 
 // Interrupt presses Esc once, which stops a running turn (Q5), and waits
