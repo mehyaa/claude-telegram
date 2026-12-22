@@ -130,15 +130,17 @@ func ApplyChanged(out, errw io.Writer) error {
 			return err
 		}
 	}
-	if rec.Service != sumEmbed(contrib.ServiceUnit) {
-		r.info("service embed changed; re-running the service step")
-		if err := r.stepService(); err != nil {
-			return err
-		}
-	}
 	if rec.Shell != sumEmbed(contrib.ClaudeTmux) {
 		r.info("shell embed changed; re-running the shell step")
 		if err := r.stepShell(); err != nil {
+			return err
+		}
+	}
+	// Last: from the phone this runs inside the service, and restarting it
+	// ends this process too.
+	if rec.Service != sumEmbed(contrib.ServiceUnit) {
+		r.info("service embed changed; re-running the service step")
+		if err := r.stepService(); err != nil {
 			return err
 		}
 	}

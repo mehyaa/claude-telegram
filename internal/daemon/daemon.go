@@ -200,6 +200,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.pruneAudit()
 	d.startupReport()
+	d.noteVersion()
 	d.send(func(ctx context.Context) {
 		if err := d.tg.SetMyCommands(ctx, commands); err != nil {
 			d.cfg.Log.Warn("setting the command menu", "err", err)
@@ -377,6 +378,7 @@ type state struct {
 	Follows  []*follow  `json:"follows,omitempty"` // sessions being streamed
 	Await    *awaiting  `json:"await,omitempty"`   // the text the owner was asked to type next
 	Prefs    prefs      `json:"prefs,omitempty"`
+	Version  string     `json:"version,omitempty"` // the ctg that ran last
 }
 
 func (d *Daemon) load() error {

@@ -109,17 +109,21 @@ snake_case are converted (`MyApp` → `my-app`); a quoted prompt such as
 | `ctg update` | download the latest signed release for this CPU, check `SHA256SUMS` and its ed25519 signature, replace `~/.local/bin/ctg`, re-run hooks/service/shell if those embedded files changed, restart the service |
 | `ctg keygen [file]` | generate an ed25519 key pair for signing releases; writes the private key (mode 0600) and prints the public hex to compile in |
 | `ctg sign <SHA256SUMS> <key>` | write `SHA256SUMS.sig` (the release workflow) |
+| `ctg verify <SHA256SUMS>` | check `SHA256SUMS.sig` with the key compiled into this binary (the release workflow) |
 | `ctg version` | print the version |
 | `ctg help` | list commands |
 
-`ctg update` refuses a release whose signature doesn't verify, and this build
-refuses to update at all until a public key is compiled in. Before the first
-tag: `ctg keygen`, paste the public hex as `update.PublicKeyHex` in
-`internal/update/pubkey.go`, and store the private hex as the GitHub Actions
-secret `CTG_RELEASE_KEY`. The builder never sees it. A key change ships inside
-a signed update. Tag `v*` (for example `v0.3.1`) to build `linux/amd64` and
-`linux/arm64`, stamp `ctg version`, and attach `SHA256SUMS` plus
-`SHA256SUMS.sig`.
+`ctg update` refuses a release whose signature doesn't verify with the public
+key compiled into the ctg that runs it. v1.1.0 and older have no key, so they
+can't update themselves: install the next version by hand once, with
+`ctg install binary` from the new binary, then restart the service.
+
+Tag `v*` (for example `v0.3.1`) to make a release. The workflow builds
+`linux/amd64` and `linux/arm64`, stamps `ctg version`, signs `SHA256SUMS` with
+the GitHub Actions secret `CTG_RELEASE_KEY`, and stops if the compiled-in key
+doesn't verify the signature. A new key ships inside a release signed with the
+old one. A fork makes its own with `ctg keygen`: the public hex goes in
+`internal/update/pubkey.go`, the private hex in the secret.
 
 ## Using it
 
@@ -353,7 +357,8 @@ Copies of outbound messages are kept for 14 days, with secrets masked.
 newer release when there is one, which Claude Code versions in use need
 their dialogs answered in the terminal, whether the hooks, the posted-question server, the service, and
 the shell wrapper are installed and current, and the last Telegram or tmux
-error. ⬆️ Update from that view runs `ctg update`.
+error. ⬆️ Update from that view runs `ctg update`. The service restarts, and
+the bot then says which version runs.
 
 ### Versions
 

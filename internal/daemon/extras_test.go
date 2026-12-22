@@ -688,3 +688,17 @@ func TestLegendAndMessageLogging(t *testing.T) {
 		t.Fatalf("messages.jsonl missing expected fields:\n%s", content)
 	}
 }
+
+func TestVersionChangeIsReported(t *testing.T) {
+	version := "1.1.0"
+	h := newHarness(t).paired()
+	h.cfgEdit = func(c *Config) { c.Version = version }
+	h.start()
+	h.stop()
+	h.start()
+	h.tg.Quiet(t, 100*time.Millisecond)
+	h.stop()
+	version = "1.2.0"
+	h.start()
+	h.expect("⬆️ ctg 1.2.0 is running (was 1.1.0).")
+}

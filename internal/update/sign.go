@@ -27,6 +27,30 @@ The key file is the output of ctg keygen, or a file containing only the hex
 private key (the GitHub Actions secret).
 `
 
+const VerifyUsage = `usage: ctg verify <SHA256SUMS>
+
+Check SHA256SUMS.sig, beside SHA256SUMS, with the public key compiled into
+this binary: the check ctg update makes. The release workflow runs it before
+it uploads, so a release that no installed ctg would accept isn't made.
+`
+
+// VerifyFile checks sumsPath+".sig" with the compiled-in key.
+func VerifyFile(sumsPath string) error {
+	pub, err := CompiledKey()
+	if err != nil {
+		return err
+	}
+	sums, err := os.ReadFile(sumsPath)
+	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(sumsPath + ".sig")
+	if err != nil {
+		return err
+	}
+	return Verify(sums, sig, pub)
+}
+
 // Keygen writes an ed25519 private key to path (mode 0600) and prints the
 // public hex to out.
 func Keygen(path string, out io.Writer) error {

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,7 +84,45 @@ func TestKeygenSignVerify(t *testing.T) {
 	}
 }
 
+// noKey blanks the compiled-in key, as in a fork that has none.
+func noKey(t *testing.T) {
+	old := PublicKeyHex
+	PublicKeyHex = ""
+	t.Cleanup(func() { PublicKeyHex = old })
+}
+
+// The files are from the v1.1.0 release, signed by GitHub Actions.
+func TestCompiledKeyVerifiesARelease(t *testing.T) {
+	const sums = "testdata/v1.1.0/SHA256SUMS"
+	if err := VerifyFile(sums); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	b, _ := os.ReadFile(sums)
+	sig, _ := os.ReadFile(sums + ".sig")
+	os.WriteFile(dir+"/SHA256SUMS", append(b, '\n'), 0o600)
+	os.WriteFile(dir+"/SHA256SUMS.sig", sig, 0o600)
+	if err := VerifyFile(dir + "/SHA256SUMS"); err == nil {
+		t.Fatal("changed sums pass")
+	}
+	// Another key, as when the secret and the compiled-in key don't match.
+	if err := Keygen(dir+"/key", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := SignFile(dir+"/SHA256SUMS", dir+"/key", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyFile(dir + "/SHA256SUMS"); err == nil {
+		t.Fatal("another key's signature passes")
+	}
+	noKey(t)
+	if err := VerifyFile(sums); err == nil {
+		t.Fatal("no key, and it passes")
+	}
+}
+
 func TestCompiledKeyEmpty(t *testing.T) {
+	noKey(t)
 	if _, err := CompiledKey(); err == nil {
 		t.Fatal("empty PublicKeyHex should refuse")
 	}

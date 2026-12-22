@@ -39,6 +39,7 @@ const usage = `usage: ctg <command>
   update                    download the latest signed release and put it in place
   keygen [file]             generate an ed25519 key pair for release signatures
   sign <SHA256SUMS> <key>   write SHA256SUMS.sig (release workflow)
+  verify <SHA256SUMS>       check SHA256SUMS.sig with the compiled-in key
   version                   print the version
 `
 
@@ -90,6 +91,8 @@ func main() {
 		err = runKeygen(args)
 	case "sign":
 		err = runSign(args)
+	case "verify":
+		err = runVerify(args)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -144,6 +147,18 @@ func runSign(args []string) error {
 		os.Exit(2)
 	}
 	return update.SignFile(args[0], args[1], "")
+}
+
+func runVerify(args []string) error {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Print(update.VerifyUsage)
+		return nil
+	}
+	if len(args) != 1 {
+		fmt.Fprint(os.Stderr, update.VerifyUsage)
+		os.Exit(2)
+	}
+	return update.VerifyFile(args[0])
 }
 
 func runDaemon() error {
