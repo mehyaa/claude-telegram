@@ -18,11 +18,12 @@ import (
 type Kind int
 
 const (
-	ToolUse     Kind = iota + 1 // the model called a tool
-	ToolResult                  // a tool call ended: ran, failed, or was refused
-	Interrupted                 // "[Request interrupted by user …]"
-	TurnEnd                     // a turn_duration line
-	TaskEnd                     // a <task-notification> for a background task (Q82)
+	ToolUse         Kind = iota + 1 // the model called a tool
+	ToolResult                      // a tool call ended: ran, failed, or was refused
+	Interrupted                     // "[Request interrupted by user …]"
+	TurnEnd                         // a turn_duration line
+	TaskEnd                         // a <task-notification> that says a background task ended (Q82)
+	SubagentTaskEnd                 // the same, in a subagent's transcript: it starts no turn here
 )
 
 type Event struct {
@@ -136,6 +137,7 @@ type line struct {
 		Prompt string `json:"prompt"`
 		Mode   string `json:"commandMode"`
 	} `json:"attachment"`
+	Queued json.RawMessage `json:"content"` // queue-operation
 }
 
 var taskIDRE = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
@@ -157,12 +159,23 @@ func Parse(raw []byte) []Event {
 	if json.Unmarshal(raw, &l) != nil || l.IsSidechain {
 		return nil
 	}
+	return l.events()
+}
+
+func (l *line) events() []Event {
 	if l.Type == "system" && l.Subtype == "turn_duration" {
 		return []Event{{Kind: TurnEnd}}
 	}
 	if l.Type == "attachment" && l.Attachment.Type == "queued_command" &&
 		(l.Attachment.Mode == "task-notification" || strings.Contains(l.Attachment.Prompt, "<task-notification>")) {
 		return taskEvents(l.Attachment.Prompt)
+	}
+	if l.Type == "queue-operation" {
+		// Every notification is queued first. One for a task a subagent
+		// started may go no further in this file.
+		var text string
+		json.Unmarshal(l.Queued, &text)
+		return taskEvents(text)
 	}
 	if l.Type != "user" && l.Type != "assistant" {
 		return nil
@@ -195,6 +208,7 @@ func Parse(raw []byte) []Event {
 				BackgroundTaskID string            `json:"backgroundTaskId"`
 				MonitorID        string            `json:"monitorId"`
 				TaskID           string            `json:"taskId"`
+				Persistent       *bool             `json:"persistent"` // Monitor's result has it
 				Type             string            `json:"type"`
 				Status           string            `json:"status"`
 				AgentID          string            `json:"agentId"`
@@ -210,7 +224,7 @@ func Parse(raw []byte) []Event {
 					e.StartID, e.StartKind = r.BackgroundTaskID, "monitor"
 				case r.BackgroundTaskID != "":
 					e.StartID, e.StartKind = r.BackgroundTaskID, "shell"
-				case r.TaskID != "" && r.Type == "monitor":
+				case r.TaskID != "" && (r.Type == "monitor" || r.Persistent != nil):
 					e.StartID, e.StartKind = r.TaskID, "monitor"
 				case r.Status == "async_launched" && r.AgentID != "":
 					e.StartID, e.StartKind = r.AgentID, "agent"
@@ -231,10 +245,39 @@ func Parse(raw []byte) []Event {
 	return events
 }
 
+// taskEvents finds the background tasks that text says have ended. A
+// monitor's events, and a command that waits for input, are notifications
+// too, but without a status: those tasks still run.
 func taskEvents(text string) []Event {
 	var out []Event
-	for _, m := range taskIDRE.FindAllStringSubmatch(text, -1) {
-		out = append(out, Event{Kind: TaskEnd, EndedID: m[1]})
+	for i, n := range strings.Split(text, "<task-notification>") {
+		if i == 0 {
+			continue
+		}
+		// What follows the summary is the task's own output.
+		head, _, _ := strings.Cut(n, "<summary>")
+		if m := taskIDRE.FindStringSubmatch(head); m != nil && strings.Contains(head, "<status>") {
+			out = append(out, Event{Kind: TaskEnd, EndedID: m[1]})
+		}
 	}
 	return out
+}
+
+// TaskEnds returns the background tasks that end in a line of a subagent's
+// transcript, which Parse skips.
+func TaskEnds(raw []byte) []string {
+	if !bytes.Contains(raw, []byte("task-notification")) {
+		return nil
+	}
+	var l line
+	if json.Unmarshal(raw, &l) != nil {
+		return nil
+	}
+	var ids []string
+	for _, e := range l.events() {
+		if e.Kind == TaskEnd {
+			ids = append(ids, e.EndedID)
+		}
+	}
+	return ids
 }

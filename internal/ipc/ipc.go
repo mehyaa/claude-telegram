@@ -65,8 +65,11 @@ type Request struct {
 
 // Task is one background task from a Stop hook's background_tasks.
 type Task struct {
-	ID   string `json:"id"`
-	Type string `json:"type"` // shell, monitor, subagent, workflow, teammate, …
+	ID          string `json:"id"`
+	Type        string `json:"type"` // shell, monitor, subagent, workflow, teammate, …
+	Description string `json:"description,omitempty"`
+	Command     string `json:"command,omitempty"` // a shell's
+	Name        string `json:"name,omitempty"`    // a workflow's
 }
 
 // Session describes a Claude Code session as its SessionStart hook sees it.

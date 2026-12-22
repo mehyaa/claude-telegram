@@ -34,14 +34,38 @@ var reminderAfter = []time.Duration{
 
 var reminderLabel = []string{"5m", "10m", "15m", "30m", "1h", "2h", "4h", "8h", "12h", "16h"}
 
+// taskKind is how a kind of background work is shown. reports is set for
+// work that comes back to the session when it is done; a shell or a monitor
+// may never end.
+type taskKind struct {
+	id, icon, noun string
+	reports        bool
+}
+
+var taskKinds = []taskKind{
+	{"shell", "🐚", "shell", false},
+	{"monitor", "📡", "monitor", false},
+	{"agent", "🤖", "agent", true},
+	{"workflow", "🕸", "workflow", true},
+	{"teammate", "👥", "teammate", true},
+	{"cloud", "☁️", "cloud session", true},
+	{"mcp", "🔌", "MCP task", true},
+	{"task", "🧵", "other task", true},
+}
+
+// kindOf is the kind for a type in a Stop hook's background_tasks.
 func kindOf(typ string) string {
 	switch typ {
-	case "shell":
-		return "shell"
-	case "monitor":
-		return "monitor"
-	default:
+	case "shell", "monitor", "workflow", "teammate":
+		return typ
+	case "subagent", "agent":
 		return "agent"
+	case "cloud session":
+		return "cloud"
+	case "MCP task":
+		return "mcp"
+	default:
+		return "task"
 	}
 }
 
@@ -54,51 +78,59 @@ func (s *session) hasDialog() bool {
 	return false
 }
 
-func (s *session) taskCounts() (shells, monitors, agents int) {
-	for _, t := range s.Tasks {
-		switch t.Kind {
-		case "shell":
-			shells++
-		case "monitor":
-			monitors++
-		default:
-			agents++
+func (s *session) hasWork() bool { return len(s.Tasks) > 0 }
+
+// taskMarks are the icons of the kinds of work running: "🐚🤖".
+func (s *session) taskMarks() string {
+	marks := ""
+	for _, k := range taskKinds {
+		if slices.ContainsFunc(s.Tasks, func(t bgTask) bool { return t.Kind == k.id }) {
+			marks += k.icon
 		}
 	}
-	return shells, monitors, agents
-}
-
-func (s *session) taskMarks() (shell, monitor, agent bool) {
-	shells, monitors, agents := s.taskCounts()
-	return shells > 0, monitors > 0, agents > 0
-}
-
-func (s *session) hasWork() bool {
-	shell, monitor, agent := s.taskMarks()
-	return shell || monitor || agent
+	return marks
 }
 
 func (s *session) taskSummary() string {
-	shells, monitors, agents := s.taskCounts()
 	var parts []string
-	if shells > 0 {
-		parts = append(parts, "🐚 "+plural(shells, "shell"))
-	}
-	if monitors > 0 {
-		parts = append(parts, "📡 "+plural(monitors, "monitor"))
-	}
-	if agents > 0 {
-		parts = append(parts, "🤖 "+plural(agents, "agent"))
+	for _, k := range taskKinds {
+		n := 0
+		for _, t := range s.Tasks {
+			if t.Kind == k.id {
+				n++
+			}
+		}
+		if n > 0 {
+			parts = append(parts, k.icon+" "+plural(n, k.noun))
+		}
 	}
 	return strings.Join(parts, " · ")
 }
 
-// settled is the idle that pings: the turn has ended, no dialog is open,
-// and no background work is running. A scheduled wake-up still counts (Q82),
-// and so do open questions, which can outlive many turns.
-func (s *session) settled() bool {
-	return !s.Busy && !s.hasDialog() && !s.hasWork()
+// working reports whether background work is running that will come back to
+// the session.
+func (s *session) working() bool {
+	return slices.ContainsFunc(s.Tasks, func(t bgTask) bool {
+		i := slices.IndexFunc(taskKinds, func(k taskKind) bool { return k.id == t.Kind })
+		return i < 0 || taskKinds[i].reports
+	})
 }
+
+// settled is the idle that pings: the turn has ended, no dialog is open,
+// and no background work will come back. A scheduled wake-up still counts
+// (Q82), and so do open questions, which can outlive many turns. With only
+// shells and monitors left the ping waits for quietFor.
+func (s *session) settled() bool {
+	return !s.Busy && !s.hasDialog() && !s.working()
+}
+
+// quietFor is how long a session with a shell or a monitor stays quiet
+// before it counts as idle: one that ends sooner may start another turn.
+const quietFor = 5 * time.Minute
+
+// wokeFor is how long a task's end may take to start a turn. It starts none
+// when the notification was for a subagent.
+const wokeFor = time.Minute
 
 // waiting is how many questions are open, as a ping puts it.
 func (s *session) waiting() string {
@@ -120,20 +152,10 @@ const askedJustNow = time.Minute
 
 // mark is the short state on a list button (Q57).
 func (s *session) mark() string {
-	shell, monitor, agent := s.taskMarks()
 	if s.hasDialog() {
 		return "❓"
 	}
-	bg := ""
-	if shell {
-		bg += "🐚"
-	}
-	if monitor {
-		bg += "📡"
-	}
-	if agent {
-		bg += "🤖"
-	}
+	bg := s.taskMarks()
 	if s.Busy {
 		return "⚙️" + bg
 	}
@@ -152,12 +174,6 @@ func (s *session) stateLabel() string {
 	switch m {
 	case "❓":
 		return "❓ waiting"
-	case "🐚":
-		return "🐚 shell"
-	case "📡":
-		return "📡 monitor"
-	case "🤖":
-		return "🤖 agent"
 	case "💤⏰":
 		return "💤⏰"
 	case "💤":
@@ -165,6 +181,11 @@ func (s *session) stateLabel() string {
 	}
 	if strings.HasPrefix(m, "⚙️") {
 		return m + " working"
+	}
+	for _, k := range taskKinds {
+		if m == k.icon {
+			return m + " " + k.noun
+		}
 	}
 	return m
 }
@@ -204,31 +225,47 @@ func turnSource(d *Daemon, s *session, prompt string) string {
 	return "terminal"
 }
 
+// setTasks takes a Stop hook's list of what is running.
 func (d *Daemon) setTasks(s *session, tasks []ipc.Task, crons int) {
+	old := s.Tasks
 	s.Tasks = nil
 	for _, t := range tasks {
 		if t.ID == "" {
 			continue
 		}
-		s.Tasks = append(s.Tasks, bgTask{ID: t.ID, Kind: kindOf(t.Type)})
+		bt := bgTask{ID: t.ID, Since: d.now()}
+		if i := slices.IndexFunc(old, func(o bgTask) bool { return o.ID == t.ID }); i >= 0 {
+			bt = old[i]
+		}
+		bt.Kind = kindOf(t.Type)
+		for _, desc := range []string{t.Description, t.Name, t.Command} {
+			if desc != "" {
+				bt.Desc = telegram.Clip(oneLine(desc), taskDescMax)
+				break
+			}
+		}
+		s.Tasks = append(s.Tasks, bt)
 	}
 	s.Crons = crons
 }
 
-func (d *Daemon) startTask(s *session, id, kind string) {
+const taskDescMax = 200
+
+// startTask records a task the session's own transcript shows starting.
+func (d *Daemon) startTask(s *session, id, kind, desc string) {
 	if id == "" {
 		return
 	}
-	if kind == "" {
-		kind = "agent"
+	i := slices.IndexFunc(s.Tasks, func(t bgTask) bool { return t.ID == id })
+	if i < 0 {
+		i = len(s.Tasks)
+		s.Tasks = append(s.Tasks, bgTask{ID: id, Since: d.now()})
 	}
-	for i, t := range s.Tasks {
-		if t.ID == id {
-			s.Tasks[i].Kind = kind
-			return
-		}
+	t := &s.Tasks[i]
+	t.Kind, t.Own = kindOf(kind), true
+	if desc != "" {
+		t.Desc = telegram.Clip(oneLine(desc), taskDescMax)
 	}
-	s.Tasks = append(s.Tasks, bgTask{ID: id, Kind: kind})
 }
 
 // endTask drops a background task. wake is set when a notification for an
@@ -241,7 +278,7 @@ func (d *Daemon) endTask(s *session, id string, wake bool) {
 	}
 	s.Tasks = n
 	if wake && !s.Busy {
-		s.woke = true
+		s.wokeAt = d.now()
 	}
 }
 
@@ -251,13 +288,17 @@ func (d *Daemon) noteIdle(s *session, quiet bool) {
 	if s == nil {
 		return
 	}
-	if !s.settled() || s.woke {
-		if !s.settled() {
-			s.IdleAt = time.Time{}
-			s.Pinged = false
-			s.RemindAt = 0
-		}
+	if !s.settled() {
+		s.IdleAt = time.Time{}
+		s.Pinged = false
+		s.RemindAt = 0
 		return
+	}
+	if !s.wokeAt.IsZero() {
+		if d.now().Sub(s.wokeAt) < wokeFor {
+			return
+		}
+		s.wokeAt = time.Time{}
 	}
 	if !s.Ran {
 		return
@@ -273,16 +314,26 @@ func (d *Daemon) noteIdle(s *session, quiet bool) {
 		}
 		return
 	}
-	if !d.pingsOn(s) || d.pingsMuted(s) || d.atTerminal(s) || d.now().Sub(s.AskedAt) < askedJustNow {
-		s.Pinged = true
-		return
+	skip := s.IdleAt.Sub(s.AskedAt) < askedJustNow
+	if s.hasWork() {
+		if d.now().Sub(s.IdleAt) < quietFor {
+			return
+		}
+		s.IdleAt = d.now() // reminders count from this ping
 	}
 	s.Pinged = true
+	if skip || !d.pingsOn(s) || d.pingsMuted(s) || d.atTerminal(s) {
+		return
+	}
 	text := "💤 " + s.titled()
 	if s.Crons > 0 {
 		text = "💤⏰ " + s.titled()
 	}
-	d.reply(text+s.waiting(), keyboard(row(button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()))))
+	text += s.waiting()
+	if s.hasWork() {
+		text += " · " + s.taskSummary() + " still running"
+	}
+	d.reply(text, keyboard(row(button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()))))
 }
 
 // atTerminal is the skip: the turn was typed in the terminal and that tmux
@@ -314,7 +365,7 @@ func (d *Daemon) touchSession(s *session) {
 
 func (d *Daemon) remind() {
 	for _, s := range d.st.Sessions {
-		if !s.settled() || s.IdleAt.IsZero() || s.Crons > 0 || s.RemindAt < 0 {
+		if !s.settled() || !s.Pinged || s.IdleAt.IsZero() || s.Crons > 0 || s.RemindAt < 0 {
 			continue
 		}
 		if !d.remindersOn(s) || d.pingsMuted(s) {
