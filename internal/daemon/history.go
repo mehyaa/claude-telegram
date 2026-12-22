@@ -48,9 +48,10 @@ func (f *follow) mode() string {
 }
 
 type followStream struct {
-	stream transcript.Stream
-	buf    []transcript.Entry
-	sent   time.Time
+	skipped int // messages dropped while they waited
+	stream  transcript.Stream
+	buf     []transcript.Entry
+	sent    time.Time
 }
 
 type renderedView struct {
@@ -646,7 +647,16 @@ func (d *Daemon) feedFollow(s *session, lines [][]byte) {
 	}
 	fs := d.streamFor(s.ID)
 	fs.buf = append(fs.buf, fs.stream.Feed(lines)...)
+	if n := len(fs.buf) - followKeep; n > 0 {
+		// Telegram can't be reached, or can't keep up.
+		fs.skipped += n
+		fs.buf = append([]transcript.Entry{}, fs.buf[n:]...)
+	}
 }
+
+// followKeep is how many messages of a followed session wait to be sent.
+// Older ones are skipped; /last still shows them.
+const followKeep = 200
 
 // flushFollow sends what followed sessions said, at most every FollowEvery
 // per session so a busy session doesn't flood the chat.
@@ -669,8 +679,12 @@ func (d *Daemon) flushFollowSession(s *session, now bool) {
 	if fs == nil || len(fs.buf) == 0 {
 		return
 	}
-	if !now && d.now().Sub(fs.sent) < d.cfg.FollowEvery {
+	if !now && (d.now().Sub(fs.sent) < d.cfg.FollowEvery || d.out.len() > followBacklog) {
 		return
+	}
+	if fs.skipped > 0 {
+		d.reply(fmt.Sprintf("👁 %s · %s skipped while Telegram couldn't keep up. /last shows the latest.", s.titled(), plural(fs.skipped, "message")), nil)
+		fs.skipped = 0
 	}
 	mode := f.mode()
 	shown := 0

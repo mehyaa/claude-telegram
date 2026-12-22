@@ -81,7 +81,7 @@ type Daemon struct {
 	tg       *telegram.Client
 	audit    *audit.Log
 	messages *audit.Log
-	out      chan func(context.Context)
+	out      *outbox
 
 	mu         sync.Mutex
 	st         state
@@ -157,7 +157,7 @@ func New(cfg Config) *Daemon {
 	if cfg.ClientActive == nil {
 		cfg.ClientActive = clientRecent
 	}
-	return &Daemon{
+	d := &Daemon{
 		statusMsg:   map[string]int64{},
 		statusDirty: map[string]bool{},
 		streams:     map[string]*followStream{},
@@ -167,8 +167,13 @@ func New(cfg Config) *Daemon {
 		tg:          telegram.New(cfg.API, cfg.Token),
 		audit:       audit.New(cfg.Paths.AuditFile(), cfg.Now),
 		messages:    audit.NewMessages(cfg.Paths.MessagesFile(), cfg.Now),
-		out:         make(chan func(context.Context), 256),
+		out:         newOutbox(),
 	}
+	d.tg.OnRetry = func(err error, in time.Duration) {
+		d.noteProblem("telegram: " + err.Error())
+		cfg.Log.Warn("Telegram call failed; trying again", "err", err, "in", in)
+	}
+	return d
 }
 
 func (d *Daemon) now() time.Time { return d.cfg.Now() }
@@ -227,45 +232,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.save()
 	d.mu.Unlock()
 	return nil
-}
-
-// send queues a Telegram call. It never blocks: when the outbox is full the
-// call is dropped, because the bridge must never be what stops a session.
-func (d *Daemon) send(f func(context.Context)) {
-	select {
-	case d.out <- f:
-	default:
-		d.cfg.Log.Warn("outbox full; dropping a Telegram call")
-	}
-}
-
-// sendLoop makes the queued Telegram calls in order. Shutting down doesn't
-// cut a call short, so a ping's message ID is still saved; what is queued
-// by then gets a few seconds to go out.
-func (d *Daemon) sendLoop(ctx context.Context) {
-	call := func(f func(context.Context)) {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		f(cctx)
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			deadline := time.After(3 * time.Second)
-			for {
-				select {
-				case f := <-d.out:
-					call(f)
-				case <-deadline:
-					return
-				default:
-					return
-				}
-			}
-		case f := <-d.out:
-			call(f)
-		}
-	}
 }
 
 func (d *Daemon) pollLoop(ctx context.Context) {
