@@ -90,6 +90,63 @@ func TestQuestionCard(t *testing.T) {
 	}
 }
 
+// 📤 Send can be tapped before the bot knows the ID of the message it is on.
+func TestSendBeforeTheStatusIsIn(t *testing.T) {
+	h := newHarness(t).paired().start()
+	st := h.stub("prompt", nil)
+	h.register("aaaa1111", 101, "/work/a", st.pane.ID)
+	h.turnEnds(twoQuestions)
+	card := h.expect(twoCard)
+	h.tg.Tap(owner, card.MessageID, card.Buttons()["✍️ Q17"])
+	h.tg.Answered(t)
+	h.expectPrefix(owner, "✍️ Type your answer")
+	time.Sleep(50 * time.Millisecond)
+	h.d.mu.Lock()
+	it := h.d.byID("aaaa1111").item("1.2")
+	it.Draft = "ctg"
+	h.d.mu.Unlock()
+	// The card's edit goes through; the status message has to wait.
+	h.tg.Fail(fake.Failure{Code: 429, RetryAfter: 1}, fake.Failure{Code: 429, RetryAfter: 1})
+	h.d.mu.Lock()
+	h.d.showStatus(h.d.byID("aaaa1111"), true)
+	h.d.sendBlocks(h.d.byID("aaaa1111"))
+	h.d.mu.Unlock()
+	if out := st.outcome(t, 1); out["prompt"] != "Q17: ctg" {
+		t.Fatalf("typed %v", out)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	status := h.until("the answers", hasPrefix("📝 1 a · answers to send"))
+	h.until("the note", func(m fake.Sent) bool {
+		return m.MessageID == status.MessageID && strings.HasPrefix(m.Text, "📤 1 answer sent to 1 a:") && m.Keyboard == nil
+	})
+}
+
+// A card that changes back while an edit is on its way is edited again.
+func TestCardChangesBackDuringAnEdit(t *testing.T) {
+	h := newHarness(t).paired().start()
+	h.register("aaaa1111", 101, "/work/a", "%1")
+	h.turnEnds(twoQuestions)
+	card := h.expect(twoCard)
+	time.Sleep(50 * time.Millisecond)
+	draft := func(text string) {
+		h.d.mu.Lock()
+		defer h.d.mu.Unlock()
+		s := h.d.byID("aaaa1111")
+		s.item("1.1").Draft = text
+		h.d.refreshCards(s)
+	}
+	h.tg.Fail(fake.Failure{Code: 429, RetryAfter: 1})
+	draft("no")
+	time.Sleep(200 * time.Millisecond) // that edit now waits out the rate limit
+	draft("")
+	if m := h.tg.Next(t); m.MessageID != card.MessageID || !strings.Contains(m.Text, "Your answer: no") {
+		t.Fatalf("%q", m.Text)
+	}
+	if m := h.tg.Next(t); m.MessageID != card.MessageID || m.Text != twoCard {
+		t.Fatalf("%q", m.Text)
+	}
+}
+
 func TestAcceptAll(t *testing.T) {
 	h := newHarness(t).paired().start()
 	st := h.stub("prompt", nil)
