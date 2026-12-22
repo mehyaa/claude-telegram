@@ -55,7 +55,11 @@ func (d *Daemon) statusView(tag string, checked bool, relErr error) view {
 			b.WriteString("Release check failed: " + relErr.Error() + "\n")
 		case newerRelease(tag, ver):
 			b.WriteString("Release " + tag + " is newer.\n")
-			updateBtn = row(button("⬆️ Update", "up:a"))
+			if _, err := update.CompiledKey(); err != nil {
+				b.WriteString("Install it by hand: this build has no release key, so it can't verify an update.\n")
+			} else {
+				updateBtn = row(button("⬆️ Update", "up:a"))
+			}
 		default:
 			b.WriteString("This is the latest release.\n")
 		}
@@ -150,7 +154,7 @@ func (d *Daemon) runUpdate() {
 			return buf.String(), err
 		}
 	}
-	d.reply("⬆️ Updating. The service restarts when it finishes.", nil)
+	d.reply("⬆️ Updating. The service restarts, then says which version runs.", nil)
 	go func() {
 		out, err := fn()
 		d.mu.Lock()
@@ -200,4 +204,17 @@ func parseVer(s string) ([3]int, bool) {
 	var v [3]int
 	n, err := fmt.Sscanf(s, "%d.%d.%d", &v[0], &v[1], &v[2])
 	return v, err == nil && n == 3
+}
+
+// noteVersion tells the owner when another version of ctg starts. An update
+// from the phone ends the daemon that ran it, so only the next one can say
+// that it worked.
+func (d *Daemon) noteVersion() {
+	old := d.st.Version
+	d.st.Version = d.cfg.Version
+	if old == "" || old == d.cfg.Version || d.chatID == 0 {
+		return
+	}
+	d.record("update", "", old+" → "+d.cfg.Version)
+	d.reply(fmt.Sprintf("⬆️ ctg %s is running (was %s).", d.cfg.Version, old), nil)
 }

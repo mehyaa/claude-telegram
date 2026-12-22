@@ -38,6 +38,8 @@ jobs:
           chmod 600 "$key"
           ./ctg-linux-amd64 sign SHA256SUMS "$key"
           rm -f "$key"
+          # An installed ctg accepts only what its compiled-in key verifies.
+          ./ctg-linux-amd64 verify SHA256SUMS
       - name: Upload
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

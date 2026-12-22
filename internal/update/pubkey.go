@@ -8,9 +8,10 @@ import (
 )
 
 // PublicKeyHex is the ed25519 public key that verifies SHA256SUMS (Q87).
-// Empty until the owner runs `ctg keygen` and pastes the public hex here,
-// before the first release.
-const PublicKeyHex = ""
+// Its private half is the GitHub Actions secret CTG_RELEASE_KEY. Replacing it
+// takes two releases: one signed with the old key that carries the new one
+// (ADR 0006), then releases signed with the new key. A fork puts its own here.
+var PublicKeyHex = "32c28c2d1e665c68d071e92c5e0844b561a27d8e6fbf55343d24ab0b4a75bb30"
 
 // CompiledKey returns the public key compiled into this binary.
 func CompiledKey() (ed25519.PublicKey, error) {

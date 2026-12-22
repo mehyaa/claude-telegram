@@ -85,6 +85,7 @@ func TestFetchLatest(t *testing.T) {
 }
 
 func TestRunWithoutKey(t *testing.T) {
+	noKey(t)
 	if err := Run(os.Stderr, os.Stderr); err == nil {
 		t.Fatal("update without a compiled key should fail")
 	}

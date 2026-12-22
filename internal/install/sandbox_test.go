@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -258,8 +261,27 @@ func TestSandbox(t *testing.T) {
 		t.Fatalf("mcp remove:\n%s", logged)
 	}
 
-	if _, err := run("update"); err == nil {
-		t.Fatal("ctg update without a compiled key should fail")
+	// The release is signed, but its binary isn't the one that was signed.
+	const signed = "../update/testdata/v1.1.0/"
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	asset := "ctg-linux-" + runtime.GOARCH
+	mux.HandleFunc("/repos/mehyaa/claude-telegram/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		var assets []map[string]string
+		for _, n := range []string{asset, "SHA256SUMS", "SHA256SUMS.sig"} {
+			assets = append(assets, map[string]string{"name": n, "browser_download_url": srv.URL + "/" + n})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"tag_name": "v1.1.0", "assets": assets})
+	})
+	mux.HandleFunc("/"+asset, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("something else")) })
+	mux.Handle("/", http.FileServer(http.Dir(signed)))
+	env = append(env, "CTG_RELEASE_API="+srv.URL)
+	if out, err := run("update"); err == nil || !strings.Contains(out, asset+" does not match SHA256SUMS") {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local/bin/ctg")); err == nil {
+		t.Fatal("a refused update installed something")
 	}
 }
 
