@@ -62,7 +62,7 @@
           {
             "type": "command",
             "command": "\"$HOME/.local/bin/ctg\" hook PermissionRequest",
-            "timeout": 5
+            "timeout": 2592000
           }
         ]
       }

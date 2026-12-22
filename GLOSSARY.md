@@ -61,5 +61,5 @@ A session whose turn has ended, with no dialog open and no background work that 
 _Avoid_: Done, finished
 
 **Answer in the terminal**:
-The outcome when the screen does not match the expected dialog, so the bridge presses nothing.
+The outcome when the bridge can no longer pass on an answer to a dialog, because its hook ended or the bridge started after it opened.
 _Avoid_: Failed answer, mismatch

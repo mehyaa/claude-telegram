@@ -23,6 +23,7 @@ const (
 	OpUpdate   = "session.update" // State, Name and/or Cwd changed
 	OpEnd      = "session.end"    // the session ended (SessionEnd)
 	OpItemAdd  = "item.add"       // something needs the owner; Item is set
+	OpAsk      = "item.ask"       // a dialog opened and its hook waits for the answer; Item is set
 	OpItemDone = "item.close"     // that something was dealt with; Key and Note
 	OpPair     = "pair"           // start pairing; the response has Code
 	OpSend     = "send"           // push Markdown to the paired chat; Text is set
@@ -92,7 +93,7 @@ type Item struct {
 	Tool    string          `json:"tool,omitempty"`   // the tool's name
 	Summary string          `json:"summary"`          // one line, e.g. "Bash: make test"
 	Detail  json.RawMessage `json:"detail,omitempty"` // the tool's input, for answering from Telegram
-	Needle  string          `json:"needle,omitempty"` // text the dialog must show (Q17)
+	Agent   string          `json:"agent,omitempty"`  // the subagent that asks, if one does
 }
 
 // PermKey is a permission prompt's item key. PermissionRequest has no
@@ -119,7 +120,24 @@ type Response struct {
 	Item   string `json:"item,omitempty"`   // OpItemAdd: the item's number, e.g. "2.1"
 	Code   string `json:"code,omitempty"`   // OpPair: the pairing code
 	Tag    string `json:"tag,omitempty"`    // OpSend: session tag when one was attached
+
+	Decision *Decision `json:"decision,omitempty"` // OpAsk: the owner's answer; nil when the dialog closed another way
 }
+
+// Decision answers a dialog, in the form a PermissionRequest hook returns it.
+// It has no field for a lasting permission: an answer from the paired chat
+// can't hold one (ADR 0003).
+type Decision struct {
+	Behavior     string          `json:"behavior"`               // Allow or Deny
+	UpdatedInput json.RawMessage `json:"updatedInput,omitempty"` // Allow: the tool's input, with a question's answers
+	Message      string          `json:"message,omitempty"`      // Deny: the reason
+	Interrupt    bool            `json:"interrupt,omitempty"`    // Deny: stop the turn too, as No does in the terminal
+}
+
+const (
+	Allow = "allow"
+	Deny  = "deny"
+)
 
 // Call sends one request to the daemon at socket and waits for the answer,
 // within ctx's deadline.
@@ -148,6 +166,39 @@ func Call(ctx context.Context, socket string, req Request) (Response, error) {
 		return resp, &DaemonError{resp.Error}
 	}
 	return resp, nil
+}
+
+// Ask reports a dialog and waits, for as long as it takes, until the owner
+// answers it or it closes another way. ctx bounds only reaching the daemon.
+// The error is about that part: once the daemon has the dialog, losing the
+// daemon means there is no answer, and the dialog stays in the terminal.
+func Ask(ctx context.Context, socket string, req Request) (*Decision, error) {
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "unix", socket)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		c.SetDeadline(dl)
+	}
+	if err := json.NewEncoder(c).Encode(req); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(c)
+	var got Response
+	if err := dec.Decode(&got); err != nil {
+		return nil, err
+	}
+	if !got.OK {
+		return nil, &DaemonError{got.Error}
+	}
+	c.SetDeadline(time.Time{})
+	var end Response
+	if dec.Decode(&end) != nil {
+		return nil, nil
+	}
+	return end.Decision, nil
 }
 
 // DaemonError is an error the daemon sent back, as opposed to not reaching

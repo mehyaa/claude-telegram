@@ -66,7 +66,7 @@ func main() {
 		// a session (Q29).
 		if len(args) == 1 {
 			if p, err := config.Default(); err == nil {
-				hook.Run(args[0], os.Stdin, os.Getenv, p)
+				hook.Run(args[0], os.Stdin, os.Stdout, os.Getenv, p)
 			}
 		}
 		return

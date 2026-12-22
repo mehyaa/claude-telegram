@@ -44,10 +44,7 @@ type Config struct {
 	Branch      func(dir string) string               // the git branch checked out in dir
 	PollTimeout int                                   // getUpdates timeout in seconds
 	// Terminal returns the pane to drive; a tmux.Pane by default.
-	Terminal func(socket, pane string) drive.Terminal
-	// Verified lists the Claude Code versions whose dialogs step 1 checked.
-	// Others are answered in the terminal until the probe is re-run on them.
-	Verified   []string
+	Terminal   func(socket, pane string) drive.Terminal
 	DriveWait  time.Duration // how long the driver retries a screen check (Q17)
 	WatchEvery time.Duration // how often transcripts are read
 	SubsEvery  time.Duration // how often subagents' transcripts are read while a task of theirs runs
@@ -71,10 +68,6 @@ type Config struct {
 	// Update runs ctg update. Nil means update.Run.
 	Update func() (string, error)
 }
-
-// verified are the Claude Code versions the step-1 probe has checked. More
-// can be listed, one per line, in ~/.config/claude-telegram/verified-versions.
-var verified = []string{"2.1.308"}
 
 type Daemon struct {
 	cfg      Config
@@ -140,9 +133,6 @@ func New(cfg Config) *Daemon {
 	}
 	if cfg.Terminal == nil {
 		cfg.Terminal = func(socket, pane string) drive.Terminal { return tmux.Pane{Socket: socket, ID: pane} }
-	}
-	if cfg.Verified == nil {
-		cfg.Verified = verified
 	}
 	if cfg.WatchEvery == 0 {
 		cfg.WatchEvery = time.Second
@@ -423,11 +413,11 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		go d.serveConn(c)
+		go d.serveConn(ctx, c)
 	}
 }
 
-func (d *Daemon) serveConn(c net.Conn) {
+func (d *Daemon) serveConn(ctx context.Context, c net.Conn) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
 	if !sameUser(c) {
@@ -442,6 +432,9 @@ func (d *Daemon) serveConn(c net.Conn) {
 	var resp ipc.Response
 	if err := json.Unmarshal(line, &req); err != nil {
 		resp.Error = "bad request: " + err.Error()
+	} else if req.Op == ipc.OpAsk {
+		d.serveAsk(ctx, c, req)
+		return
 	} else {
 		resp = d.handle(req, false)
 	}

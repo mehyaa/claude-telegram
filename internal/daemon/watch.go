@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"path/filepath"
 	"regexp"
@@ -71,19 +72,24 @@ func (d *Daemon) watch() {
 			continue
 		}
 		var events []transcript.Event
+		var results []agentResult
 		for _, l := range lines {
 			events = append(events, transcript.Parse(l)...)
 		}
 		if !j.subs.IsZero() {
-			events = append(events, d.subagentEnds(j.s, j.path, j.subs)...)
+			ends, done := d.subagentEnds(j.s, j.path, j.subs)
+			events, results = append(events, ends...), done
 		}
 		d.mu.Lock()
 		if d.byID(j.s.ID) == j.s {
 			moved := j.s.ReadTo != j.tail.Offset()
 			j.s.ReadTo = j.tail.Offset()
+			for _, r := range results {
+				d.toolEnded(j.s, r.agent, r.use, r.event)
+			}
 			d.apply(j.s, events)
 			d.feedFollow(j.s, lines)
-			if moved || len(events) > 0 {
+			if moved || len(events) > 0 || len(results) > 0 {
 				d.save()
 			}
 		}
@@ -94,53 +100,105 @@ func (d *Daemon) watch() {
 	d.mu.Unlock()
 }
 
-// foreignSince is when the first of the running tasks that a subagent
-// started was seen, or zero when there are none. The end of such a task may
-// be only in the subagent's transcript.
+// foreignSince is since when something is open that ends in a subagent's
+// transcript: a task one started, or a dialog one is waiting on. It is zero
+// when there is nothing.
 func (s *session) foreignSince() time.Time {
 	var first time.Time
+	note := func(t time.Time) {
+		if first.IsZero() || t.Before(first) {
+			first = t
+		}
+	}
 	for _, t := range s.Tasks {
-		if !t.Own && (first.IsZero() || t.Since.Before(first)) {
-			first = t.Since
+		if !t.Own {
+			note(t.Since)
+		}
+	}
+	for _, it := range s.Items {
+		if it.Agent != "" {
+			note(it.Added)
 		}
 	}
 	return first
 }
 
-// subagentEnds reads what the session's subagents wrote and returns the
-// tasks that ended. Files untouched since shortly before since are skipped:
-// they can't say how a task ended that was running then. It runs without
-// the lock, like the reading of transcripts.
-func (d *Daemon) subagentEnds(s *session, path string, since time.Time) []transcript.Event {
-	if s.subs == nil {
-		s.subs = map[string]*transcript.Tail{}
+// subTail follows one subagent's transcript.
+type subTail struct {
+	tail *transcript.Tail
+	uses map[string]toolUse
+}
+
+// toolUse is what is kept of a tool call, to know its dialog by.
+type toolUse struct{ name, key, brief string }
+
+func useOf(e transcript.Event) toolUse {
+	return toolUse{e.ToolName, ipc.PermKey(e.ToolName, e.Input), brief(e.Input)}
+}
+
+// brief is what a call is about, for when a dialog's input isn't quite the
+// model's: the command, or the name of the file.
+func brief(input json.RawMessage) string {
+	for _, f := range []string{"command", "file_path", "notebook_path", "url"} {
+		if v := detailString(input, f); v != "" {
+			if strings.HasSuffix(f, "_path") {
+				v = filepath.Base(v)
+			}
+			return v
+		}
 	}
-	var events []transcript.Event
+	return ""
+}
+
+// agentResult is a tool call of a subagent that finished.
+type agentResult struct {
+	agent string
+	use   toolUse
+	event transcript.Event
+}
+
+// subagentEnds reads what the session's subagents wrote and returns the
+// tasks and the tool calls that ended. Files untouched since shortly before
+// since are skipped: they can't say how something ended that was open then.
+// It runs without the lock, like the reading of transcripts.
+func (d *Daemon) subagentEnds(s *session, path string, since time.Time) (events []transcript.Event, results []agentResult) {
+	if s.subs == nil {
+		s.subs = map[string]*subTail{}
+	}
 	filepath.WalkDir(strings.TrimSuffix(path, ".jsonl")+"/subagents", func(p string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() || !strings.HasSuffix(p, ".jsonl") {
 			return nil
 		}
-		tail := s.subs[p]
-		if tail == nil {
+		sub := s.subs[p]
+		if sub == nil {
 			if fi, err := e.Info(); err != nil || fi.ModTime().Before(since.Add(-time.Minute)) {
 				return nil
 			}
-			tail = transcript.NewTail(p, false)
-			s.subs[p] = tail
+			sub = &subTail{transcript.NewTail(p, false), map[string]toolUse{}}
+			s.subs[p] = sub
 		}
-		lines, err := tail.PollLines()
+		lines, err := sub.tail.PollLines()
 		if err != nil {
 			d.cfg.Log.Warn("reading a subagent's transcript", "session", s.Num, "err", err)
 			return nil
 		}
+		agent := strings.TrimPrefix(strings.TrimSuffix(filepath.Base(p), ".jsonl"), "agent-")
 		for _, l := range lines {
-			for _, id := range transcript.TaskEnds(l) {
-				events = append(events, transcript.Event{Kind: transcript.SubagentTaskEnd, EndedID: id})
+			for _, e := range transcript.ParseSubagent(l) {
+				switch e.Kind {
+				case transcript.ToolUse:
+					sub.uses[e.ToolID] = useOf(e)
+				case transcript.ToolResult:
+					results = append(results, agentResult{agent, sub.uses[e.ToolID], e})
+					delete(sub.uses, e.ToolID)
+				case transcript.SubagentTaskEnd:
+					events = append(events, e)
+				}
 			}
 		}
 		return nil
 	})
-	return events
+	return events, results
 }
 
 const keepTools = 200
@@ -155,12 +213,11 @@ func (d *Daemon) apply(s *session, events []transcript.Event) {
 	for _, e := range events {
 		switch e.Kind {
 		case transcript.ToolUse:
-			if s.toolKeys == nil || len(s.toolKeys) > keepTools {
-				s.toolKeys, s.toolNames, s.toolDescs = map[string]string{}, map[string]string{}, map[string]string{}
+			if s.toolUses == nil || len(s.toolUses) > keepTools {
+				s.toolUses, s.toolDescs = map[string]toolUse{}, map[string]string{}
 			}
 			s.toolDescs[e.ToolID] = detailString(e.Input, "description")
-			s.toolKeys[e.ToolID] = ipc.PermKey(e.ToolName, e.Input)
-			s.toolNames[e.ToolID] = e.ToolName
+			s.toolUses[e.ToolID] = useOf(e)
 			if e.StopID != "" {
 				if s.stopIDs == nil {
 					s.stopIDs = map[string]string{}
@@ -168,10 +225,10 @@ func (d *Daemon) apply(s *session, events []transcript.Event) {
 				s.stopIDs[e.ToolID] = e.StopID
 			}
 		case transcript.ToolResult:
-			d.toolEnded(s, e)
+			d.toolEnded(s, "", s.toolUses[e.ToolID], e)
 			if e.StartID != "" {
 				kind := e.StartKind
-				if s.toolNames[e.ToolID] == "Monitor" {
+				if s.toolUses[e.ToolID].name == "Monitor" {
 					kind = "monitor"
 				}
 				d.startTask(s, e.StartID, kind, s.toolDescs[e.ToolID])
@@ -201,17 +258,25 @@ func (d *Daemon) apply(s *session, events []transcript.Event) {
 	d.noteIdle(s, false)
 }
 
-// toolEnded closes the item for a tool call that has finished, one way or
-// the other.
-func (d *Daemon) toolEnded(s *session, e transcript.Event) {
-	i := slices.IndexFunc(s.Items, func(it *item) bool {
-		return it.Key == e.ToolID || it.Key == s.toolKeys[e.ToolID] && it.Key != ""
-	})
-	if i < 0 {
-		// The prompt's input may differ from the model's, say a path made
-		// absolute; fall back to the oldest prompt for the same tool.
-		name := s.toolNames[e.ToolID]
-		i = slices.IndexFunc(s.Items, func(it *item) bool { return it.Kind == ipc.KindPermission && name != "" && it.Tool == name })
+// toolEnded closes the dialog of a tool call that has finished, one way or
+// the other. agent is the subagent that made the call, if one did: other
+// calls go on while its dialog is open, so only its own may close it.
+func (d *Daemon) toolEnded(s *session, agent string, use toolUse, e transcript.Event) {
+	find := func(same func(*item) bool) int {
+		same2 := func(it *item) bool { return isDialog(it) && it.Agent == agent && same(it) }
+		// Of two equal calls, the answered one is the one that finished.
+		if i := slices.IndexFunc(s.Items, func(it *item) bool { return it.decided && same2(it) }); i >= 0 {
+			return i
+		}
+		return slices.IndexFunc(s.Items, same2)
+	}
+	i := find(func(it *item) bool { return it.Key == e.ToolID || use.key != "" && it.baseKey() == use.key })
+	if i < 0 && use.name != "" {
+		// The dialog's input may differ from the model's, say a path made
+		// absolute.
+		i = find(func(it *item) bool {
+			return it.Kind == ipc.KindPermission && it.Tool == use.name && brief(it.Detail) == use.brief
+		})
 	}
 	if i < 0 {
 		return
@@ -248,11 +313,12 @@ func answersText(it *item, answers map[string]string) string {
 	return strings.Join(parts, "; ")
 }
 
-// closeDialogs closes the session's open dialogs: none survives its turn.
+// closeDialogs closes the session's open dialogs: none survives its turn,
+// but for those of subagents that carry on in the background.
 func (d *Daemon) closeDialogs(s *session, note string) {
 	for i := len(s.Items) - 1; i >= 0; i-- {
 		it := s.Items[i]
-		if isDialog(it) && !it.sending {
+		if isDialog(it) && !s.hasTask(it.Agent) {
 			d.closeAt(s, i, note)
 		}
 	}

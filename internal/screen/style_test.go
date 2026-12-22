@@ -47,8 +47,6 @@ func TestMode(t *testing.T) {
 	}
 }
 
-// Dialogs of 2.1.356 aren't recognised. They must not pass for a prompt box
-// either, or text would be typed into them.
 func TestNewDialogIsNoPrompt(t *testing.T) {
 	for _, name := range []string{"question", "permission"} {
 		if s := Parse(styled(t, name)); s.Prompt != nil || s.Mode != "" {

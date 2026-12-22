@@ -185,7 +185,13 @@ func TestTaskEnds(t *testing.T) {
 		if Parse([]byte(side)) != nil {
 			t.Errorf("%s: Parse read a subagent's line", c.name)
 		}
-		if got := TaskEnds([]byte(side)); !slices.Equal(got, c.want) {
+		got = nil
+		for _, e := range ParseSubagent([]byte(side)) {
+			if e.Kind == SubagentTaskEnd {
+				got = append(got, e.EndedID)
+			}
+		}
+		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: in a subagent's transcript: %v, want %v", c.name, got, c.want)
 		}
 	}

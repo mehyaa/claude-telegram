@@ -1,8 +1,9 @@
 # Owner authority is keystrokes in the session's terminal
 
-The bridge acts as the owner. Claude Code treats a mailbox message as a peer message: it carries no user authority and is never approval. Answering a dialog from a hook also hides the terminal dialog. Anything that counts as the owner is typed into the session's tmux pane, and only after the screen matches the expected dialog. A session with no pane is read-only and is reached only through the mailbox.
+The bridge acts as the owner. Claude Code treats a mailbox message as a peer message: it carries no user authority and is never approval. A prompt from the owner is typed into the session's tmux pane, and only when the screen shows an empty prompt box. A session with no pane is read-only for prompts and is reached only through the mailbox.
+
+Dialogs were answered by keystrokes too. [ADR 0007](0007-dialogs-are-answered-by-their-hook.md) replaced that part.
 
 ## Considered options
 
 - Post to the messaging socket. Rejected: the model is told the message is not the user.
-- Return the answer from the hook. Rejected: the terminal dialog never appears, and both sides have to stay live.

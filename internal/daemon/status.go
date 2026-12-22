@@ -72,9 +72,6 @@ func (d *Daemon) statusView(tag string, checked bool, relErr error) view {
 		line := s.ref()
 		if s.Version != "" {
 			line += " · " + s.Version
-			if !d.isVerified(s.Version) {
-				line += " · answer dialogs in the terminal"
-			}
 		}
 		b.WriteString(line + "\n")
 	}

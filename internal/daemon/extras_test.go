@@ -413,15 +413,13 @@ func TestStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.register("aaaa1111", 101, "/work/a", "%1")
-	// Re-register the version the status should call unverified. register()
-	// stamps 2.1.308, so say so again over the socket.
 	h.call(ipc.Request{Op: ipc.OpRegister, Session: &ipc.Session{
 		ID: "aaaa1111", PID: 101, Cwd: "/work/a", Pane: "%1", TmuxSocket: h.tmuxSocket, Version: "9.9.9",
 	}})
 
 	h.tg.Send(owner, "/status")
 	got := h.until("status", func(m fake.Sent) bool { return strings.Contains(m.Text, "🩺 Status") })
-	for _, s := range []string{"ctg 0.3.0", "v9.9.9", "hooks: out of date", "mcp: installed", "service: not installed", "9.9.9", "answer dialogs in the terminal", "Last error: none"} {
+	for _, s := range []string{"ctg 0.3.0", "v9.9.9", "hooks: out of date", "mcp: installed", "service: not installed", "1 a · 9.9.9", "Last error: none"} {
 		if !strings.Contains(got.Text, s) {
 			t.Errorf("status missing %q:\n%s", s, got.Text)
 		}

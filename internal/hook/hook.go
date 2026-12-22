@@ -1,10 +1,15 @@
 // Package hook is `ctg hook <event>`: it turns a Claude Code hook call into
 // requests to the daemon.
 //
-// Hooks only observe (Q10). They print nothing, always exit 0, and give up
-// on the daemon after about 2 s (Q29); what they couldn't deliver goes to
-// the spool, for the daemon to replay when it is back. SessionEnd has only
-// 1.5 s in all (step 1), so it waits 1 s.
+// Hooks always exit 0 and give up on reaching the daemon after about 2 s
+// (Q29); what they couldn't deliver goes to the spool, for the daemon to
+// replay when it is back. SessionEnd has only 1.5 s in all (step 1), so it
+// waits 1 s.
+//
+// All but one only observe and print nothing. PermissionRequest runs beside
+// the open dialog: it waits until the owner answers from the paired chat and
+// prints that answer, or ends without one when the dialog closed another way
+// or the daemon went (docs/adr/0007-dialogs-are-answered-by-their-hook.md).
 package hook
 
 import (
@@ -36,6 +41,7 @@ type Input struct {
 	ToolName       string            `json:"tool_name"`
 	ToolInput      json.RawMessage   `json:"tool_input"`
 	ToolUseID      string            `json:"tool_use_id"`
+	AgentID        string            `json:"agent_id"` // set when a subagent makes the call
 	ToolResponse   json.RawMessage   `json:"tool_response"`
 	LastMessage    string            `json:"last_assistant_message"` // Stop
 	Background     []ipc.Task        `json:"background_tasks"`       // Stop, SubagentStop
@@ -112,22 +118,27 @@ func Requests(event string, in Input, env Env) []ipc.Request {
 		switch in.ToolName {
 		case askTool:
 			return []ipc.Request{{Op: ipc.OpItemAdd, SessionID: sid, Item: &ipc.Item{
-				Key: in.ToolUseID, Kind: ipc.KindQuestion, Tool: askTool, Summary: questionSummary(in.ToolInput), Detail: in.ToolInput,
+				Key: in.ToolUseID, Kind: ipc.KindQuestion, Tool: askTool, Summary: questionSummary(in.ToolInput), Detail: in.ToolInput, Agent: in.AgentID,
 			}}}
 		case planTool:
 			return []ipc.Request{{Op: ipc.OpItemAdd, SessionID: sid, Item: &ipc.Item{
-				Key: in.ToolUseID, Kind: ipc.KindPlan, Tool: planTool, Summary: planSummary(in.ToolInput), Detail: in.ToolInput,
+				Key: in.ToolUseID, Kind: ipc.KindPlan, Tool: planTool, Summary: planSummary(in.ToolInput), Detail: in.ToolInput, Agent: in.AgentID,
 			}}}
 		}
 	case "PermissionRequest":
-		if in.ToolName == askTool || in.ToolName == planTool {
-			return nil // PreToolUse reported those, with their tool_use_id
-		}
-		summary, needle := describeTool(in.ToolName, in.ToolInput, in.Cwd)
-		return []ipc.Request{{Op: ipc.OpItemAdd, SessionID: sid, Item: &ipc.Item{
+		it := &ipc.Item{
 			Key: ipc.PermKey(in.ToolName, in.ToolInput), Kind: ipc.KindPermission, Tool: in.ToolName,
-			Summary: summary, Needle: needle, Detail: in.ToolInput,
-		}}}
+			Detail: in.ToolInput, Agent: in.AgentID,
+		}
+		switch in.ToolName { // PreToolUse reported the first two already
+		case askTool:
+			it.Kind, it.Summary = ipc.KindQuestion, questionSummary(in.ToolInput)
+		case planTool:
+			it.Kind, it.Summary = ipc.KindPlan, planSummary(in.ToolInput)
+		default:
+			it.Summary = describeTool(in.ToolName, in.ToolInput, in.Cwd)
+		}
+		return []ipc.Request{{Op: ipc.OpAsk, SessionID: sid, Item: it}}
 	case "PostToolUse":
 		switch in.ToolName {
 		case askTool:
@@ -223,16 +234,18 @@ func planSummary(input json.RawMessage) string {
 	}
 	json.Unmarshal(input, &in)
 	for _, l := range strings.Split(in.Plan, "\n") {
-		if l = strings.TrimSpace(strings.TrimLeft(l, "# ")); l != "" {
+		if l = strings.TrimSpace(strings.TrimLeft(l, "# ")); l != "" && !plainHeading[strings.ToLower(l)] {
 			return clip(l, 200)
 		}
 	}
 	return "a plan"
 }
 
-// describeTool gives a permission prompt's one-line summary and the text
-// its dialog shows, as far as step 1 knows it.
-func describeTool(tool string, input json.RawMessage, cwd string) (summary, needle string) {
+// plainHeading are headings plans open with that say nothing about the plan.
+var plainHeading = map[string]bool{"context": true, "plan": true, "overview": true, "summary": true, "goal": true}
+
+// describeTool gives a permission prompt's one-line summary.
+func describeTool(tool string, input json.RawMessage, cwd string) string {
 	var in struct {
 		Command  string `json:"command"`
 		FilePath string `json:"file_path"`
@@ -242,22 +255,21 @@ func describeTool(tool string, input json.RawMessage, cwd string) (summary, need
 	json.Unmarshal(input, &in)
 	switch {
 	case in.Command != "":
-		first, _, _ := strings.Cut(strings.TrimSpace(in.Command), "\n")
-		return clip(tool+": "+strings.TrimSpace(in.Command), 200), prefix(strings.TrimSpace(first), 40)
+		return clip(tool+": "+strings.TrimSpace(in.Command), 200)
 	case in.FilePath != "" || in.Path != "":
 		p := in.FilePath + in.Path
 		shown := p
 		if rel, err := filepath.Rel(cwd, p); err == nil && !strings.HasPrefix(rel, "..") {
 			shown = rel
 		}
-		return clip(tool+": "+shown, 200), filepath.Base(p)
+		return clip(tool+": "+shown, 200)
 	case in.URL != "":
-		return clip(tool+": "+in.URL, 200), ""
+		return clip(tool+": "+in.URL, 200)
 	}
 	if server, name, ok := strings.Cut(strings.TrimPrefix(tool, "mcp__"), "__"); ok && strings.HasPrefix(tool, "mcp__") {
-		return server + " · " + name, ""
+		return server + " · " + name
 	}
-	return tool, ""
+	return tool
 }
 
 func answersNote(response json.RawMessage) string {
@@ -280,15 +292,6 @@ func answersNote(response json.RawMessage) string {
 	return clip(strings.Join(parts, "; "), 300)
 }
 
-// prefix is the first n runes of s. A needle must be text the screen
-// shows, so unlike clip it adds no "…".
-func prefix(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
 func clip(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n-1]) + "…"
@@ -299,9 +302,10 @@ func clip(s string, n int) string {
 // maxSpool caps the spool, in case the daemon stays away for long.
 const maxSpool = 4 << 20
 
-// Run handles one hook call: it reads the input, sends the requests, and
-// spools what didn't get through. It never fails the hook.
-func Run(event string, stdin io.Reader, env Env, p config.Paths) {
+// Run handles one hook call: it reads the input, sends the requests, spools
+// what didn't get through, and prints the answer to a dialog when it gets
+// one. It never fails the hook.
+func Run(event string, stdin io.Reader, stdout io.Writer, env Env, p config.Paths) {
 	data, err := io.ReadAll(io.LimitReader(stdin, 16<<20))
 	if err != nil {
 		return
@@ -321,10 +325,29 @@ func Run(event string, stdin io.Reader, env Env, p config.Paths) {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	for i, req := range reqs {
+		if req.Op == ipc.OpAsk {
+			ask(ctx, req, stdout, p)
+			continue
+		}
 		if _, err := ipc.Call(ctx, p.Socket, req); err != nil && !answered(err) {
 			Spool(p, reqs[i:])
 			return
 		}
+	}
+}
+
+// ask waits beside an open dialog for the owner's answer and prints it. No
+// output leaves the dialog to the terminal.
+func ask(ctx context.Context, req ipc.Request, stdout io.Writer, p config.Paths) {
+	dec, err := ipc.Ask(ctx, p.Socket, req)
+	switch {
+	case err != nil && !answered(err) && req.Item.Kind == ipc.KindPermission:
+		req.Op = ipc.OpItemAdd // nobody waits by the time this is replayed
+		Spool(p, []ipc.Request{req})
+	case dec != nil:
+		json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+			"hookEventName": "PermissionRequest", "decision": dec,
+		}})
 	}
 }
 
