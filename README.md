@@ -159,9 +159,10 @@ A one-line ping arrives when a session needs you. Everything else waits
 until you ask for it.
 
 A session pings once when it becomes idle, including a turn that was waiting
-on background work. That ping is skipped when you typed the turn at the
-terminal and that tmux client was used in the last minute. A session that
-will wake itself gets that first ping and no reminders.
+on background work. It says how many questions are waiting. That ping is
+skipped when you typed the turn at the terminal and that tmux client was
+used in the last minute, and when a question was sent in the last minute. A
+session that will wake itself gets that first ping and no reminders.
 
 Reminders are off until `/settings` turns them on. A session's ⋯ menu can
 override that. Once on, they fire at 5 minutes, 10, 15, 30, 1 hour, 2, 4,
@@ -201,14 +202,17 @@ can retry, or finish it from 📺 Screen. A Claude Code version that has not
 been checked is treated the same way. See [Versions](#versions).
 
 An answer to a posted question is typed as `[answer to 2.3] …`. A terminal
-message that starts with the item number closes it too. The item closes
-itself when a later turn does not ask it again, or when you submit a
-free-form prompt at the terminal.
+message that starts with the item number closes it too.
 
 A closing question offers ✅ Accept (the recommendation) and ✍️ Reply.
 📤 Send types the collected answers as one message, one line each
-(`Q16: …`). Typing that line at the terminal answers it too. `ctg mcp`
-teaches the model this shape.
+(`Q16: …`). Typing that at the terminal answers it too, and one line can
+hold several: `Q16: yes. Q17: no.` `ctg mcp` teaches the model this shape.
+
+A posted or closing question stays open until it is answered or dismissed,
+or its session ends. A turn that ends without repeating it does not close
+it, and neither does a prompt that does not name it. When the model asks the
+same number again, the item is updated and there is no second ping.
 
 `/dismiss [num|n|all]` closes items without answering. ✖ Dismiss is on each
 card, and Dismiss all is on the pending list whenever something is waiting.

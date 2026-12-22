@@ -187,12 +187,6 @@ func (d *Daemon) closeDialogs(s *session, note string) {
 		it := s.Items[i]
 		if isDialog(it) && !it.sending {
 			d.closeAt(s, i, note)
-		} else if it.Kind == ipc.KindPost && note == "closed" {
-			if it.TurnSeen && !it.sending {
-				d.closeWith(s, i, "✅ "+it.Num+" · "+s.label()+" · no longer asked")
-			} else {
-				it.TurnSeen = true
-			}
 		}
 	}
 }
@@ -204,7 +198,8 @@ var (
 	itemNumRE = regexp.MustCompile(`^(\d+\.\d+)(?:[\s:.,)]+(.*)|$)`)
 )
 
-// promptSeen closes the non-blocking question a prompt answers (Q21).
+// promptSeen closes the non-blocking question a prompt answers (Q21). A
+// prompt that names none leaves them open.
 func (d *Daemon) promptSeen(s *session, prompt string) {
 	prompt = strings.TrimSpace(prompt)
 	num, rest, by := "", "", ""
@@ -213,22 +208,9 @@ func (d *Daemon) promptSeen(s *session, prompt string) {
 	} else if m := itemNumRE.FindStringSubmatch(prompt); m != nil {
 		num, rest = m[1], m[2]
 	} else {
-		if !strings.Contains(prompt, "<task-notification>") && !qLineRE.MatchString(prompt) {
-			for i := len(s.Items) - 1; i >= 0; i-- {
-				if it := s.Items[i]; it.Kind == ipc.KindPost && !it.sending {
-					note := "answered"
-					if rest := oneLine(prompt); rest != "" {
-						note += ": " + rest
-					}
-					d.closeAt(s, i, note)
-				}
-			}
-		}
 		return
 	}
-	i := slices.IndexFunc(s.Items, func(it *item) bool {
-		return it.Num == num && (it.Kind == ipc.KindPost || it.Kind == ipc.KindBlock)
-	})
+	i := slices.IndexFunc(s.Items, func(it *item) bool { return it.Num == num && isQuestion(it) })
 	if i < 0 {
 		return
 	}

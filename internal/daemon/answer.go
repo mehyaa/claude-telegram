@@ -134,7 +134,7 @@ func (d *Daemon) whyNotAnswer(s *session, it *item) string {
 	if it.Blocked != "" {
 		return it.Blocked
 	}
-	if it.Kind == ipc.KindPost || it.Kind == ipc.KindBlock {
+	if isQuestion(it) {
 		// The answer is typed as a prompt, or goes through the mailbox.
 		if ok, why := d.canType(s); !ok && s.Mailbox == "" {
 			return why
