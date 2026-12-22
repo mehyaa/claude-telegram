@@ -111,6 +111,9 @@ type Client struct {
 	token string
 	base  string // API root plus "/bot<token>": never log it
 	http  *http.Client
+
+	Backoff time.Duration                     // the first wait before a retry; it doubles
+	OnRetry func(err error, in time.Duration) // told of every retry, when set
 }
 
 // New returns a client for the bot with this token. api is the API root,
@@ -122,6 +125,8 @@ func New(api, token string) *Client {
 		token: token,
 		base:  root + "/bot" + token,
 		http:  &http.Client{Timeout: 75 * time.Second},
+
+		Backoff: time.Second,
 	}
 }
 
@@ -130,11 +135,77 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 	if err != nil {
 		return err
 	}
+	return c.do(ctx, method, "application/json", body, result)
+}
+
+type retryKey struct{}
+
+// Retry returns a context that makes calls try again after a failure that
+// passes: no connection, for as long as it lasts; a rate limit, after the
+// wait Telegram asks for; an error on Telegram's side. It gives up when stop
+// closes. A call whose answer was lost may be made twice.
+func Retry(ctx context.Context, stop <-chan struct{}) context.Context {
+	return context.WithValue(ctx, retryKey{}, stop)
+}
+
+const (
+	attemptTimeout = 30 * time.Second // one try of a call that is retried
+	retryMax       = 30 * time.Second // the longest wait Telegram didn't ask for
+	retryFor       = 10 * time.Minute // how long an error from Telegram itself is retried
+)
+
+func (c *Client) do(ctx context.Context, method, contentType string, body []byte, result any) error {
+	stop, _ := ctx.Value(retryKey{}).(<-chan struct{})
+	if stop == nil {
+		return c.once(ctx, method, contentType, body, result)
+	}
+	backoff, start := c.Backoff, time.Now()
+	for {
+		actx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		err := c.once(actx, method, contentType, body, result)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		wait := backoff
+		var te *Error
+		var ne *netError
+		switch {
+		case errors.As(err, &te):
+			if te.Code != http.StatusTooManyRequests && te.Code < 500 || time.Since(start) > retryFor {
+				return err
+			}
+			wait = max(wait, time.Duration(te.RetryAfter)*time.Second)
+		case !errors.As(err, &ne):
+			return err
+		}
+		if c.OnRetry != nil {
+			c.OnRetry(err, wait)
+		}
+		select {
+		case <-stop:
+			return err
+		case <-time.After(wait):
+		}
+		backoff = min(backoff*2, retryMax)
+	}
+}
+
+// netError is a call that got no answer, or one cut short.
+type netError struct {
+	method string
+	err    error
+}
+
+func (e *netError) Error() string { return "telegram " + e.method + ": " + e.err.Error() }
+func (e *netError) Unwrap() error { return e.err }
+
+func (c *Client) once(ctx context.Context, method, contentType string, body []byte, result any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/"+method, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("telegram %s: bad request", method)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// A *url.Error quotes the URL, and the URL holds the token.
@@ -142,7 +213,7 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return fmt.Errorf("telegram %s: %w", method, err)
+		return &netError{method, err}
 	}
 	defer resp.Body.Close()
 	var r struct {
@@ -155,7 +226,10 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 		} `json:"parameters"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&r); err != nil {
-		return fmt.Errorf("telegram %s: HTTP %d with unreadable body: %w", method, resp.StatusCode, err)
+		if resp.StatusCode >= 400 {
+			return &Error{Method: method, Code: resp.StatusCode, Description: "unreadable body"}
+		}
+		return &netError{method, fmt.Errorf("HTTP %d with unreadable body: %w", resp.StatusCode, err)}
 	}
 	if !r.OK {
 		return &Error{Method: method, Code: r.ErrorCode, Description: r.Description, RetryAfter: r.Parameters.RetryAfter}
@@ -315,31 +389,7 @@ func (c *Client) SendDocument(ctx context.Context, chatID int64, name string, bo
 	if err := w.Close(); err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/sendDocument", &buf)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", w.FormDataContentType())
-	resp, err := c.http.Do(req)
-	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return fmt.Errorf("telegram sendDocument: %w", err)
-	}
-	defer resp.Body.Close()
-	var r struct {
-		OK          bool   `json:"ok"`
-		Description string `json:"description"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
-		return fmt.Errorf("telegram sendDocument: HTTP %d", resp.StatusCode)
-	}
-	if !r.OK {
-		return &Error{Method: "sendDocument", Description: r.Description}
-	}
-	return nil
+	return c.do(ctx, "sendDocument", w.FormDataContentType(), buf.Bytes(), nil)
 }
 
 // Clip shortens s to at most n runes, ending in "…" when it cuts.

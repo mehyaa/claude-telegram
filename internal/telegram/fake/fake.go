@@ -59,6 +59,44 @@ type Server struct {
 	files      map[string][]byte
 	sent       chan Sent
 	answers    chan string
+	failures   []Failure
+}
+
+// Failure is how the fake treats one call that sends or edits a message.
+// Code 0 drops the connection.
+type Failure struct {
+	Code       int
+	RetryAfter int
+}
+
+// Fail makes the next calls that send or edit a message fail, one each.
+func (s *Server) Fail(f ...Failure) {
+	s.mu.Lock()
+	s.failures = append(s.failures, f...)
+	s.mu.Unlock()
+}
+
+// fails answers a call with the next failure, if one is due.
+func (s *Server) fails(w http.ResponseWriter, path string) bool {
+	if !strings.HasSuffix(path, "/sendMessage") && !strings.HasSuffix(path, "/editMessageText") && !strings.HasSuffix(path, "/sendDocument") {
+		return false
+	}
+	s.mu.Lock()
+	if len(s.failures) == 0 {
+		s.mu.Unlock()
+		return false
+	}
+	f := s.failures[0]
+	s.failures = s.failures[1:]
+	s.mu.Unlock()
+	if f.Code == 0 {
+		panic(http.ErrAbortHandler)
+	}
+	w.WriteHeader(f.Code)
+	json.NewEncoder(w).Encode(map[string]any{
+		"ok": false, "error_code": f.Code, "description": "made to fail", "parameters": map[string]any{"retry_after": f.RetryAfter},
+	})
+	return true
 }
 
 // New starts a fake that stops when the test ends.
@@ -197,6 +235,9 @@ func (s *Server) Answered(t testing.TB) string {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if s.fails(w, r.URL.Path) {
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/file/bot"+Token+"/files/") {
 		id := strings.TrimPrefix(r.URL.Path, "/file/bot"+Token+"/files/")
 		s.mu.Lock()

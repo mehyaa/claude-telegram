@@ -177,6 +177,10 @@ override that. Once on, they fire at 5 minutes, 10, 15, 30, 1 hour, 2, 4,
 8, 12, and 16 hours, then one last notice that reminders have stopped. The
 schedule restarts when the session runs again or you open it.
 
+A message Telegram doesn't take is sent again: when the connection is back,
+or after the wait Telegram asks for. Messages stay in order. During a backlog
+followed messages wait, and the oldest are skipped, so pings get through.
+
 `/mute [n] [30m|2h|1d]` silences pings for every session or for one, idle
 pings and reminders included. With no duration it lasts until `/unmute`.
 Plain `/unmute` ends every mute. Muted items still show in `/pending`. The
