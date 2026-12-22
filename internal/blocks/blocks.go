@@ -107,6 +107,21 @@ func Parse(text string) []Block {
 	return out
 }
 
+// One reads text that is one question, with a ❓ or without. Nothing is
+// dropped: without a number, all of the text is the question.
+func One(text string) Block {
+	first, more, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if rest, ok := question(first); ok {
+		first = rest
+	}
+	b := header(first)
+	if b.Label == "" {
+		b = Block{Question: first}
+	}
+	b.Question = strings.TrimSpace(b.Question + "\n" + more)
+	return b
+}
+
 // header reads the first line of a block, after the ❓.
 func header(rest string) Block {
 	var b Block

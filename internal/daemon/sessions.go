@@ -45,6 +45,7 @@ type session struct {
 	Pings      *bool     `json:"pings,omitempty"`       // nil follows the global setting (Q58)
 	NextItem   int       `json:"next_item"`
 	Items      []*item   `json:"items,omitempty"`
+	Cards      []*card   `json:"cards,omitempty"` // the messages with its open questions
 	Files      []string  `json:"files,omitempty"` // uploads waiting for the next message (Q75)
 
 	tail      *transcript.Tail
@@ -83,6 +84,8 @@ type item struct {
 	PingMsg    int64           `json:"ping_msg,omitempty"`    // the ping's Telegram message, to edit when the item closes
 	Draft      string          `json:"draft,omitempty"`       // a ❓ block's answer waiting for 📤 Send (Q22)
 	AnsweredBy string          `json:"answered_by,omitempty"` // "telegram" once Telegram has sent the answer
+	Posted     bool            `json:"posted,omitempty"`      // a question posted in the turn that is still running
+	Sent       bool            `json:"sent,omitempty"`        // the answer is typed; Claude Code hasn't taken it yet
 	Blocked    string          `json:"blocked,omitempty"`     // why it must be answered in the terminal (Q17)
 
 	sending bool
@@ -234,7 +237,9 @@ func (d *Daemon) end(id string) {
 	}
 	s := d.st.Sessions[i]
 	for _, it := range s.Items {
-		d.finishPing(it, fmt.Sprintf("⏹ %s · %s · session ended", it.Num, s.label()))
+		text := fmt.Sprintf("⏹ %s · %s · session ended", it.Num, s.label())
+		d.finishPing(it, text)
+		d.closeOnCards(s, it, text)
 	}
 	if d.followOf(id) != nil {
 		d.flushFollowSession(s, true)
@@ -278,6 +283,19 @@ func (d *Daemon) addItem(s *session, in ipc.Item, at time.Time, replay bool) *it
 			return it
 		}
 	}
+	if in.Kind == ipc.KindPost {
+		return d.post(s, in, at, replay)
+	}
+	it := d.newItem(s, in, at)
+	muted := d.noteMuted(s)
+	if !muted && !replay && d.chatID != 0 {
+		d.ping(s, it)
+	}
+	return it
+}
+
+// newItem numbers a pending item and records it.
+func (d *Daemon) newItem(s *session, in ipc.Item, at time.Time) *item {
 	if at.IsZero() {
 		at = d.now()
 	}
@@ -296,13 +314,6 @@ func (d *Daemon) addItem(s *session, in ipc.Item, at time.Time, replay bool) *it
 		it.Blocked = "this dialog has a preview pane"
 	}
 	s.Items = append(s.Items, it)
-	muted := d.noteMuted(s)
-	if !muted && !replay && d.chatID != 0 {
-		d.ping(s, it)
-		if isQuestion(it) {
-			s.AskedAt = d.now()
-		}
-	}
 	return it
 }
 
@@ -326,13 +337,6 @@ func (d *Daemon) ping(s *session, it *item) {
 		button("✖ Dismiss", "dm:"+s.scope()+":"+it.Num),
 		button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()),
 	))
-	if it.Kind == ipc.KindBlock {
-		// Accept and Reply right on the ping (Q22), plus Dismiss.
-		kb = keyboard(append(d.blockButtons(s, it), row(
-			button("✖ Dismiss", "dm:"+s.scope()+":"+it.Num),
-			button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()),
-		))...)
-	}
 	tag := s.tag()
 	src := d.mask(s, it.sourceJSON())
 	clipped := telegram.Clip(text, 300)
@@ -382,12 +386,13 @@ func (d *Daemon) closeAt(s *session, i int, note string) {
 	d.closeWith(s, i, text)
 }
 
-// closeWith removes item i and edits its ping and views to text.
+// closeWith removes item i and edits its ping, views and card to text.
 func (d *Daemon) closeWith(s *session, i int, text string) {
 	it := s.Items[i]
 	it.closed = true
 	s.Items = slices.Delete(s.Items, i, i+1)
 	d.finishPing(it, text)
+	d.closeOnCards(s, it, text)
 }
 
 // finishPing edits an item's ping, and any message showing the item, to

@@ -52,3 +52,20 @@ func TestParse(t *testing.T) {
 		})
 	}
 }
+
+func TestOne(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want Block
+	}{
+		{"Use SQLite?", Block{Question: "Use SQLite?"}},
+		{"Storage: use SQLite?", Block{Question: "Storage: use SQLite?"}},
+		{"❓ **Q5** - **Storage**: use SQLite?\n\nIt is one file.", Block{Label: "Q5", Title: "Storage", Question: "use SQLite?\n\nIt is one file."}},
+		{"Q5: use SQLite?", Block{Label: "Q5", Question: "use SQLite?"}},
+		{"❓ **Q5** - **Storage**\nuse SQLite?", Block{Label: "Q5", Question: "Storage\nuse SQLite?"}},
+	} {
+		if got := One(c.text); got != c.want {
+			t.Errorf("%q: %+v, want %+v", c.text, got, c.want)
+		}
+	}
+}

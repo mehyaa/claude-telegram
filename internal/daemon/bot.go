@@ -345,8 +345,13 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 		return
 	}
 	switch parts[0] {
-	case "a", "i", "dm", "ir", "pa", "pd", "pr", "la", "lc", "qo", "qx", "qs", "po", "pk", "px", "ba", "br":
+	case "a", "i", "dm", "ir", "pa", "pd", "pr", "la", "lc", "qo", "qx", "qs", "po", "pk", "px", "ba", "bo", "br":
 		toast = d.onItem(q, parts)
+		return
+	case "ca", "cd":
+		if s != nil && len(parts) > 2 {
+			toast = d.onCardButton(s, parts[0], parts[2])
+		}
 		return
 	case "dma":
 		n := d.dismissAll(s)
