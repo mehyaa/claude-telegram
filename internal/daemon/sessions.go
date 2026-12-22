@@ -43,6 +43,7 @@ type session struct {
 	Pinged     bool      `json:"idle_pinged,omitempty"` // the one idle ping was sent or skipped
 	RemindAt   int       `json:"remind_at,omitempty"`   // next reminder index; -1 after the last line
 	Pings      *bool     `json:"pings,omitempty"`       // nil follows the global setting (Q58)
+	Reminders  *bool     `json:"reminders,omitempty"`   // the same, for reminders
 	NextItem   int       `json:"next_item"`
 	Items      []*item   `json:"items,omitempty"`
 	Cards      []*card   `json:"cards,omitempty"` // the messages with its open questions
