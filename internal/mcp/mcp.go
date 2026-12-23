@@ -1,5 +1,5 @@
-// Package mcp is `ctg mcp`: a stdio MCP server with post_question and
-// send_message (Q21). Its server instructions carry the conventions for
+// Package mcp is `ctg mcp`: a stdio MCP server with post_question,
+// send_message (Q21) and send_file. Its server instructions carry the conventions for
 // asking the owner (Q23), so nothing has to go in a CLAUDE.md.
 package mcp
 
@@ -20,6 +20,8 @@ Blocking questions: use AskUserQuestion as usual. The owner can answer it in the
 Non-blocking questions: when you want the owner's input but can keep working meanwhile, call post_question and carry on. It returns at once with the question's number, such as 2.3. The answer arrives later as a message that starts with "[answer to 2.3]" (sent from Telegram) or "2.3" (typed in the terminal). Don't wait or poll for it.
 
 Push a message: call send_message with Markdown text to send it to the owner's phone now (same formatting as session content). It is not a question and does not wait for a reply.
+
+Send a file: call send_file with a path to send a screenshot, a report or another file to the owner's phone. Use it when they ask for one, or when seeing it answers better than words.
 
 Questions in a reply: when a reply asks the owner to decide something, write each question as its own block:
 ❓ **Q<n>** - **<title>**: <question>
@@ -45,6 +47,22 @@ type Poster func(ctx context.Context, q Question) (string, error)
 
 // Sender delivers a free-form message and says what the model should be told.
 type Sender func(ctx context.Context, text string) (string, error)
+
+// File is send_file's input.
+type File struct {
+	Path    string `json:"path"`
+	Caption string `json:"caption,omitempty"`
+}
+
+// FileSender delivers a file and says what the model should be told.
+type FileSender func(ctx context.Context, f File) (string, error)
+
+// Tools do the server's work.
+type Tools struct {
+	Post Poster
+	Send Sender
+	File FileSender
+}
 
 var postTool = map[string]any{
 	"name": "post_question",
@@ -75,6 +93,20 @@ var sendTool = map[string]any{
 	},
 }
 
+var fileTool = map[string]any{
+	"name": "send_file",
+	"description": "Send a file from this machine to the owner's phone now: a screenshot, a report, a build. " +
+		"PNG and JPEG images show in the chat; everything else arrives as a document. At most 50 MB.",
+	"inputSchema": map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"path":    map[string]any{"type": "string", "description": "The file's path, absolute or relative to the session's directory."},
+			"caption": map[string]any{"type": "string", "description": "A plain-text line to show with it."},
+		},
+		"required": []string{"path"},
+	},
+}
+
 const latestProtocol = "2025-06-18"
 
 type request struct {
@@ -91,7 +123,7 @@ type rpcError struct {
 
 // Serve answers MCP requests on r, one JSON-RPC message per line, until r
 // ends.
-func Serve(ctx context.Context, r io.Reader, w io.Writer, version string, post Poster, send Sender) error {
+func Serve(ctx context.Context, r io.Reader, w io.Writer, version string, t Tools) error {
 	enc := json.NewEncoder(w)
 	sc := bufio.NewScanner(r)
 	sc.Buffer(nil, 16<<20)
@@ -104,7 +136,7 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, version string, post P
 		if len(req.ID) == 0 {
 			continue // a notification, such as notifications/initialized
 		}
-		result, rerr := handle(ctx, req, version, post, send)
+		result, rerr := handle(ctx, req, version, t)
 		msg := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 		if rerr != nil {
 			msg["error"] = rerr
@@ -118,7 +150,7 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, version string, post P
 	return sc.Err()
 }
 
-func handle(ctx context.Context, req request, version string, post Poster, send Sender) (any, *rpcError) {
+func handle(ctx context.Context, req request, version string, t Tools) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -138,7 +170,7 @@ func handle(ctx context.Context, req request, version string, post Poster, send 
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": []any{postTool, sendTool}}, nil
+		return map[string]any{"tools": []any{postTool, sendTool, fileTool}}, nil
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
@@ -156,7 +188,7 @@ func handle(ctx context.Context, req request, version string, post Poster, send 
 			if strings.TrimSpace(q.Question) == "" {
 				return toolResult("post_question needs a question.", true), nil
 			}
-			text, err := post(ctx, q)
+			text, err := t.Post(ctx, q)
 			if err != nil {
 				return toolResult(err.Error(), true), nil
 			}
@@ -169,7 +201,20 @@ func handle(ctx context.Context, req request, version string, post Poster, send 
 			if strings.TrimSpace(m.Text) == "" {
 				return toolResult("send_message needs text.", true), nil
 			}
-			text, err := send(ctx, m.Text)
+			text, err := t.Send(ctx, m.Text)
+			if err != nil {
+				return toolResult(err.Error(), true), nil
+			}
+			return toolResult(text, false), nil
+		case "send_file":
+			var f File
+			if err := json.Unmarshal(p.Arguments, &f); err != nil {
+				return nil, &rpcError{-32602, "bad arguments: " + err.Error()}
+			}
+			if strings.TrimSpace(f.Path) == "" {
+				return toolResult("send_file needs a path.", true), nil
+			}
+			text, err := t.File(ctx, f)
 			if err != nil {
 				return toolResult(err.Error(), true), nil
 			}

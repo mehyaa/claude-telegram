@@ -78,7 +78,7 @@ func (d *Daemon) sendDiffFile(id, title string) {
 	file := []byte(body)
 	caption := "🧾 " + title
 	d.send(func(ctx context.Context) {
-		if err := d.tg.SendDocument(ctx, chat, name, file, caption); err != nil {
+		if _, err := d.tg.SendDocument(ctx, chat, name, file, caption); err != nil {
 			d.noteProblem("telegram: " + err.Error())
 			d.cfg.Log.Warn("sending a diff", "err", err)
 		}

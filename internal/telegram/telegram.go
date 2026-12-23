@@ -87,7 +87,8 @@ type InlineKeyboardMarkup struct {
 
 type InlineKeyboardButton struct {
 	Text         string `json:"text"`
-	CallbackData string `json:"callback_data"`
+	CallbackData string `json:"callback_data,omitempty"`
+	URL          string `json:"url,omitempty"` // opens instead
 }
 
 type BotCommand struct {
@@ -370,28 +371,38 @@ func (c *Client) Download(ctx context.Context, filePath string, limit int64) ([]
 }
 
 // SendDocument uploads a file. caption is plain text.
-func (c *Client) SendDocument(ctx context.Context, chatID int64, name string, body []byte, caption string) error {
+func (c *Client) SendDocument(ctx context.Context, chatID int64, name string, body []byte, caption string) (Message, error) {
+	return c.upload(ctx, "sendDocument", "document", chatID, name, body, caption)
+}
+
+// SendPhoto uploads an image that Telegram shows in the chat, made smaller.
+func (c *Client) SendPhoto(ctx context.Context, chatID int64, name string, body []byte, caption string) (Message, error) {
+	return c.upload(ctx, "sendPhoto", "photo", chatID, name, body, caption)
+}
+
+func (c *Client) upload(ctx context.Context, method, field string, chatID int64, name string, body []byte, caption string) (m Message, err error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	if err := w.WriteField("chat_id", fmt.Sprint(chatID)); err != nil {
-		return err
+		return m, err
 	}
 	if caption != "" {
 		if err := w.WriteField("caption", caption); err != nil {
-			return err
+			return m, err
 		}
 	}
-	part, err := w.CreateFormFile("document", name)
+	part, err := w.CreateFormFile(field, name)
 	if err != nil {
-		return err
+		return m, err
 	}
 	if _, err := part.Write(body); err != nil {
-		return err
+		return m, err
 	}
 	if err := w.Close(); err != nil {
-		return err
+		return m, err
 	}
-	return c.do(ctx, "sendDocument", w.FormDataContentType(), buf.Bytes(), nil)
+	err = c.do(ctx, method, w.FormDataContentType(), buf.Bytes(), &m)
+	return m, err
 }
 
 // Clip shortens s to at most n runes, ending in "…" when it cuts.

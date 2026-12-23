@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,10 +47,12 @@ const usage = `usage: ctg <command>
 const sendUsage = `usage: ctg send [--session N] [text…]
        ctg send [--session N] -
        ctg send [--session N] < file.md
+       ctg send [--session N] --file <path> [caption…]
 
 Send a Markdown message to the paired Telegram chat. With no text args, or
 with a lone "-", the body is read from stdin. --session N prefixes the
-message with that session's tag.
+message with that session's tag. --file sends a file instead, at most 50 MB,
+with an optional caption.
 `
 
 // version is stamped in at release (Q61). `go build -ldflags "-X main.version=…"`.
@@ -201,16 +204,18 @@ func runPair() error {
 }
 
 func runSend(args []string) error {
-	sessionNum, textArgs, err := parseSendArgs(args)
+	sessionNum, file, textArgs, err := parseSendArgs(args)
 	if err != nil {
 		fmt.Fprint(os.Stderr, sendUsage)
 		return err
 	}
-	body, err := sendBody(textArgs)
-	if err != nil {
-		return err
+	body := strings.Join(textArgs, " ") // a file's caption, which can be missing
+	if file == "" || body == "-" {
+		if body, err = sendBody(textArgs); err != nil {
+			return err
+		}
 	}
-	if strings.TrimSpace(body) == "" {
+	if file == "" && strings.TrimSpace(body) == "" {
 		fmt.Fprint(os.Stderr, sendUsage)
 		return fmt.Errorf("send needs text")
 	}
@@ -218,9 +223,16 @@ func runSend(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	limit := 5 * time.Second
 	req := ipc.Request{Op: ipc.OpSend, Text: body, SessionNum: sessionNum}
+	if file != "" {
+		req.Op, limit = ipc.OpSendFile, 30*time.Second
+		if req.Path, err = filepath.Abs(file); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
 	_, err = ipc.Call(ctx, p.Socket, req)
 	if err != nil {
 		var de *ipc.DaemonError
@@ -232,7 +244,7 @@ func runSend(args []string) error {
 	return nil
 }
 
-func parseSendArgs(args []string) (sessionNum int, text []string, err error) {
+func parseSendArgs(args []string) (sessionNum int, file string, text []string, err error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -240,30 +252,40 @@ func parseSendArgs(args []string) (sessionNum int, text []string, err error) {
 			fmt.Print(sendUsage)
 			os.Exit(0)
 		case a == "--":
-			return sessionNum, append(text, args[i+1:]...), nil
+			return sessionNum, file, append(text, args[i+1:]...), nil
+		case a == "--file":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return 0, "", nil, fmt.Errorf("--file needs a path")
+			}
+			i++
+			file = args[i]
+		case strings.HasPrefix(a, "--file="):
+			if file = strings.TrimPrefix(a, "--file="); file == "" {
+				return 0, "", nil, fmt.Errorf("--file needs a path")
+			}
 		case a == "--session":
 			if i+1 >= len(args) {
-				return 0, nil, fmt.Errorf("--session needs a session number")
+				return 0, "", nil, fmt.Errorf("--session needs a session number")
 			}
 			n, convErr := strconv.Atoi(args[i+1])
 			if convErr != nil || n <= 0 {
-				return 0, nil, fmt.Errorf("--session needs a positive session number")
+				return 0, "", nil, fmt.Errorf("--session needs a positive session number")
 			}
 			sessionNum = n
 			i++
 		case strings.HasPrefix(a, "--session="):
 			n, convErr := strconv.Atoi(strings.TrimPrefix(a, "--session="))
 			if convErr != nil || n <= 0 {
-				return 0, nil, fmt.Errorf("--session needs a positive session number")
+				return 0, "", nil, fmt.Errorf("--session needs a positive session number")
 			}
 			sessionNum = n
 		case strings.HasPrefix(a, "-") && a != "-":
-			return 0, nil, fmt.Errorf("unknown flag %s", a)
+			return 0, "", nil, fmt.Errorf("unknown flag %s", a)
 		default:
 			text = append(text, a)
 		}
 	}
-	return sessionNum, text, nil
+	return sessionNum, file, text, nil
 }
 
 func sendBody(textArgs []string) (string, error) {
@@ -319,7 +341,20 @@ func runMCP() error {
 		}
 		return "sent", nil
 	}
-	return mcp.Serve(context.Background(), os.Stdin, os.Stdout, version, post, send)
+	file := func(ctx context.Context, f mcp.File) (string, error) {
+		path, err := filepath.Abs(f.Path) // the server runs in the session's directory
+		if err != nil {
+			return "", err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		resp, err := ipc.Call(ctx, p.Socket, ipc.Request{Op: ipc.OpSendFile, Path: path, Text: f.Caption, PID: pid})
+		if err != nil {
+			return "", fmt.Errorf("not sent: %v", err)
+		}
+		return "Sent " + filepath.Base(path) + " to the owner's phone as a " + resp.As + ".", nil
+	}
+	return mcp.Serve(context.Background(), os.Stdin, os.Stdout, version, mcp.Tools{Post: post, Send: send, File: file})
 }
 
 func randomID() string {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,7 +79,7 @@ func (s *Server) Fail(f ...Failure) {
 
 // fails answers a call with the next failure, if one is due.
 func (s *Server) fails(w http.ResponseWriter, path string) bool {
-	if !strings.HasSuffix(path, "/sendMessage") && !strings.HasSuffix(path, "/editMessageText") && !strings.HasSuffix(path, "/sendDocument") {
+	if !strings.HasSuffix(path, "/sendMessage") && !strings.HasSuffix(path, "/editMessageText") && !strings.HasSuffix(path, "/sendDocument") && !strings.HasSuffix(path, "/sendPhoto") {
 		return false
 	}
 	s.mu.Lock()
@@ -281,13 +282,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.Write(b)
 		return
 	}
-	if strings.HasSuffix(r.URL.Path, "/sendDocument") {
+	if up := map[string]string{"sendDocument": "document", "sendPhoto": "photo"}[path.Base(r.URL.Path)]; up != "" {
 		if err := r.ParseMultipartForm(32 << 20); err != nil {
 			reply(w, http.StatusBadRequest, false, nil, err.Error())
 			return
 		}
 		name := ""
-		if f, hdr, err := r.FormFile("document"); err == nil {
+		if f, hdr, err := r.FormFile(up); err == nil {
 			name = hdr.Filename
 			f.Close()
 		}
@@ -296,7 +297,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		id := s.nextMsg
 		s.nextMsg++
 		s.mu.Unlock()
-		s.sent <- Sent{Method: "sendDocument", ChatID: chat, MessageID: id, Text: r.FormValue("caption"), File: name}
+		s.sent <- Sent{Method: path.Base(r.URL.Path), ChatID: chat, MessageID: id, Text: r.FormValue("caption"), File: name}
 		reply(w, http.StatusOK, true, telegram.Message{MessageID: id, Chat: telegram.Chat{ID: chat}}, "")
 		return
 	}
