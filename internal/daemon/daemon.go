@@ -359,6 +359,7 @@ type state struct {
 	// Nums are the numbers of sessions that ended, by session ID.
 	Nums    map[string]numWas `json:"nums,omitempty"`
 	Mute    mute              `json:"mute"`
+	Outbox  []*outFile        `json:"outbox,omitempty"`  // files that wait for a tap
 	Follow  *follow           `json:"follow,omitempty"`  // legacy single follow, migrated on load
 	Follows []*follow         `json:"follows,omitempty"` // sessions being streamed
 	Await   *awaiting         `json:"await,omitempty"`   // the text the owner was asked to type next
@@ -475,6 +476,9 @@ func (d *Daemon) serveConn(ctx context.Context, c net.Conn) {
 		d.serveAsk(ctx, c, req)
 		return
 	} else {
+		if req.Op == ipc.OpSendFile {
+			c.SetDeadline(time.Now().Add(30 * time.Second)) // a large one takes a while to check
+		}
 		resp = d.handle(req, false)
 	}
 	json.NewEncoder(c).Encode(resp)
@@ -512,7 +516,7 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		branch = d.cfg.Branch(req.Cwd)
 	case req.Op == ipc.OpSendFile:
 		var err error
-		if file, err = readToSend(req.Path); err != nil {
+		if file, err = d.loadToSend(req.Path); err != nil {
 			return ipc.Response{Error: err.Error()}
 		}
 	}

@@ -352,6 +352,9 @@ func runMCP() error {
 		if err != nil {
 			return "", fmt.Errorf("not sent: %v", err)
 		}
+		if resp.As == "asked" {
+			return "The owner is asked on their phone whether to send " + filepath.Base(path) + ". Nothing is sent until they tap, and you won't be told. Carry on.", nil
+		}
 		return "Sent " + filepath.Base(path) + " to the owner's phone as a " + resp.As + ".", nil
 	}
 	return mcp.Serve(context.Background(), os.Stdin, os.Stdout, version, mcp.Tools{Post: post, Send: send, File: file})

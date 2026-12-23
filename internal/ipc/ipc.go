@@ -153,7 +153,7 @@ type Response struct {
 	Item   string `json:"item,omitempty"`   // OpItemAdd: the item's number, e.g. "2.1"
 	Code   string `json:"code,omitempty"`   // OpPair: the pairing code
 	Tag    string `json:"tag,omitempty"`    // OpSend: session tag when one was attached
-	As     string `json:"as,omitempty"`     // OpSendFile: "photo" or "document"
+	As     string `json:"as,omitempty"`     // OpSendFile: "photo", "document", or "asked" when it waits for a tap
 
 	Decision *Decision `json:"decision,omitempty"` // OpAsk: the owner's answer; nil when the dialog closed another way
 }

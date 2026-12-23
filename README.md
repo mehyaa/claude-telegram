@@ -367,9 +367,16 @@ message, and the header shows it waiting. A read-only session receives the
 file through the mailbox.
 
 A session can send you files too, with the `send_file` tool: ask it for a
-screenshot or a report. PNG and JPEG images show in the chat, and everything
-else arrives as a document, up to 50 MB. A file that holds ctg's bot token or the
-release key is refused, whatever its name. Each one is in the audit log.
+screenshot or a report. PNG and JPEG images arrive at once. For any other file
+you first get its name, folder, and size, and it is uploaded when you tap 📤 Send
+it. A file that changed since is not sent. The limit is 50 MB. Each send, refusal,
+and tap is in the audit log.
+
+Files that commonly hold secrets are refused: `.env` files, private keys, what is
+in `~/.ssh` or `~/.aws`, sign-in files of tools such as git, npm, and Claude Code,
+and any file with a private key or a well-known kind of token in it, whatever its
+name. ctg can't recognise every secret, and doesn't look inside archives or
+pictures. That is what the tap is for. The same goes for `ctg send --file`.
 
 🛑 End (`/end`) asks first, and says when a turn or background work is
 running. It types `/exit`, with Esc first when the session is busy, waits
