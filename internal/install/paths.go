@@ -3,6 +3,8 @@ package install
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/mehyaa/claude-telegram/internal/accounts"
 )
 
 // Paths is where install writes, matching the old scripts/lib.sh layout.
@@ -14,15 +16,14 @@ type Paths struct {
 	StateDir  string
 	ShareDir  string
 	UnitDir   string
-	ClaudeDir string
-	Settings  string
+	Folders   []accounts.Folder // Claude Code's config folders
 	Bashrc    string
 	EnvFile   string
 }
 
 // Resolve returns the install paths for the current user. CTG_BIN_DIR,
-// CTG_BASHRC, CTG_ENV_FILE and CLAUDE_CONFIG_DIR override the defaults, for
-// tests and for an unusual layout.
+// CTG_BASHRC and CTG_ENV_FILE override the defaults, for tests and for an
+// unusual layout. CLAUDE_CONFIG_DIR adds a config folder.
 func Resolve() (Paths, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -44,10 +45,6 @@ func Resolve() (Paths, error) {
 	if binDir == "" {
 		binDir = filepath.Join(home, ".local", "bin")
 	}
-	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if claudeDir == "" {
-		claudeDir = filepath.Join(home, ".claude")
-	}
 	bashrc := os.Getenv("CTG_BASHRC")
 	if bashrc == "" {
 		bashrc = filepath.Join(home, ".bashrc")
@@ -56,7 +53,7 @@ func Resolve() (Paths, error) {
 	if env == "" {
 		env = ".env"
 	}
-	return Paths{
+	p := Paths{
 		Home:      home,
 		BinDir:    binDir,
 		Bin:       filepath.Join(binDir, "ctg"),
@@ -64,11 +61,17 @@ func Resolve() (Paths, error) {
 		StateDir:  filepath.Join(state, "claude-telegram"),
 		ShareDir:  filepath.Join(data, "claude-telegram"),
 		UnitDir:   filepath.Join(cfg, "systemd", "user"),
-		ClaudeDir: claudeDir,
-		Settings:  filepath.Join(claudeDir, "settings.json"),
 		Bashrc:    bashrc,
 		EnvFile:   env,
-	}, nil
+	}
+	p.Folders = Folders(home, p.InstalledFile(), os.Getenv(accounts.EnvVar))
+	return p, nil
+}
+
+// Folders finds the config folders, with those an earlier install recorded
+// because their names don't show that they are one.
+func Folders(home, installedFile string, more ...string) []accounts.Folder {
+	return accounts.Find(home, append(readInstalled(installedFile).Folders, more...)...)
 }
 
 func (p Paths) TokenFile() string     { return filepath.Join(p.ConfigDir, "token") }

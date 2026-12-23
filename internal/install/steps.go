@@ -2,18 +2,19 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/mehyaa/claude-telegram/contrib"
+	"github.com/mehyaa/claude-telegram/internal/accounts"
 )
 
 var tokenRe = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
@@ -245,49 +246,86 @@ func (r *runner) stepService() error {
 	return r.remember("service")
 }
 
+// settingsFiles lists the settings files of the config folders, each once,
+// with the folders that use it.
+func (r *runner) settingsFiles() (files []string, users map[string][]string) {
+	users = map[string][]string{}
+	for _, f := range r.p.Folders {
+		t := accounts.Target(f.Settings())
+		if users[t] == nil {
+			files = append(files, t)
+		}
+		users[t] = append(users[t], f.Path)
+	}
+	return files, users
+}
+
 func (r *runner) stepHooks() error {
-	r.step("Add ctg's hooks to " + r.p.Settings)
+	r.step("Add ctg's hooks to Claude Code's settings")
 	if _, err := os.Stat(r.p.Bin); err != nil {
 		return fmt.Errorf("run the binary step first")
 	}
-	if err := os.MkdirAll(r.p.ClaudeDir, 0o700); err != nil {
-		return err
-	}
-	current := []byte("{}")
-	mode := os.FileMode(0o600)
-	if b, err := os.ReadFile(r.p.Settings); err == nil {
-		mode = fileMode(r.p.Settings)
-		if _, err := decodeObject(b); err != nil {
-			return fmt.Errorf("%s isn't valid JSON; fix it first", r.p.Settings)
-		}
-		current = b
-		backup := r.p.Settings + ".ctg-backup-" + time.Now().Format("20060102-150405")
-		if err := copyFile(r.p.Settings, backup, mode); err != nil {
+	// All of them are read first: one that can't be changes none.
+	files, users := r.settingsFiles()
+	merged := map[string][]byte{}
+	for _, path := range files {
+		current, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		r.info("backup: " + backup)
-	}
-	merged, err := mergeHooks(current, contrib.Hooks, r.p.Bin)
-	if err != nil {
-		return err
-	}
-	if err := writeAtomic(r.p.Settings, merged, mode); err != nil {
-		return err
-	}
-	cur, err := decodeObject(merged)
-	if err != nil {
-		return err
-	}
-	var names []string
-	if hooks, ok := cur["hooks"].(map[string]any); ok {
-		for ev := range hooks {
-			names = append(names, ev)
+		if merged[path], err = mergeHooks(current, contrib.Hooks, r.p.Bin); err != nil {
+			return fmt.Errorf("%s isn't valid JSON; fix it first", path)
 		}
 	}
-	sort.Strings(names)
-	r.info("hooks for: " + strings.Join(names, ", "))
+	for _, path := range files {
+		r.info(path + ", used by " + strings.Join(users[path], ", "))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		mode := fileMode(path)
+		if err := r.backup(path, mode); err != nil {
+			return err
+		}
+		if err := writeAtomic(path, merged[path], mode); err != nil {
+			return err
+		}
+	}
 	r.info("sessions started from now on join; running ones join when restarted")
 	return r.remember("hooks")
+}
+
+// backup copies a settings file, if there is one, before it is changed.
+func (r *runner) backup(path string, mode os.FileMode) error {
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	to := path + ".ctg-backup-" + time.Now().Format("20060102-150405")
+	if err := copyFile(path, to, mode); err != nil {
+		return err
+	}
+	r.info("backup: " + to)
+	return nil
+}
+
+// eachConfig runs f for every config folder, once for those that share the
+// file with the MCP servers. claude runs the CLI on that folder.
+func (r *runner) eachConfig(f func(folder accounts.Folder, claude func(args ...string) *exec.Cmd) error) error {
+	seen := map[string]bool{}
+	for _, folder := range r.p.Folders {
+		if t := accounts.Target(folder.Config()); seen[t] {
+			continue
+		} else {
+			seen[t] = true
+		}
+		if err := f(folder, func(args ...string) *exec.Cmd {
+			cmd := exec.Command("claude", args...)
+			cmd.Env = folder.Env(os.Environ())
+			return cmd
+		}); err != nil {
+			return fmt.Errorf("%s: %w", folder.Path, err)
+		}
+	}
+	return nil
 }
 
 func (r *runner) stepMCP() error {
@@ -298,15 +336,20 @@ func (r *runner) stepMCP() error {
 	if _, err := os.Stat(r.p.Bin); err != nil {
 		return fmt.Errorf("run the binary step first")
 	}
-	if exec.Command("claude", "mcp", "get", "ctg").Run() == nil {
-		_ = exec.Command("claude", "mcp", "remove", "--scope", "user", "ctg").Run()
+	err := r.eachConfig(func(folder accounts.Folder, claude func(...string) *exec.Cmd) error {
+		if claude("mcp", "get", "ctg").Run() == nil {
+			_ = claude("mcp", "remove", "--scope", "user", "ctg").Run()
+		}
+		if out, err := claude("mcp", "add", "--scope", "user", "ctg", "--", r.p.Bin, "mcp").CombinedOutput(); err != nil {
+			return fmt.Errorf("claude mcp add: %v\n%s", err, out)
+		}
+		r.info("added for every project of " + folder.Path)
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	cmd := exec.Command("claude", "mcp", "add", "--scope", "user", "ctg", "--", r.p.Bin, "mcp")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("claude mcp add: %v\n%s", err, out)
-	}
-	r.info("added for every project (user scope)")
-	return nil
+	return r.remember("")
 }
 
 func (r *runner) stepShell() error {

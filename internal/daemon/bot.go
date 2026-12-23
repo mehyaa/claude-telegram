@@ -80,7 +80,7 @@ An idle session pings once. With only a shell or a monitor left, it pings after 
 /settings turns idle pings and reminders on and off for every session. Reminders are off until you turn them on. ⋯ on a session sets both for that session.
 /mute [n] [30m|2h|1d] stops pings for all sessions or session n, idle pings and reminders included. Without a duration the mute lasts until /unmute.
 /unmute [n] turns pings back on. Plain /unmute ends every mute.
-/status shows how long the bot has been up, its version, a newer release when there is one, the Claude Code versions in use, whether the hooks, MCP server, service and shell wrapper are installed, and the last error.
+/status shows how long the bot has been up, its version, a newer release when there is one, the Claude Code versions in use, what is installed, for each Claude Code config folder, and the last error.
 
 A session shows ⚙️ working, ❓ waiting, the icon of its background work, 💤 idle, or 💤⏰ when it will wake itself. /legend lists every icon.`},
 }

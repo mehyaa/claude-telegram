@@ -412,6 +412,10 @@ func TestStatus(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"ctg":{}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	old := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/old/path/ctg hook Stop"}]}]}}`
+	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	h.register("aaaa1111", 101, "/work/a", "%1")
 	h.call(ipc.Request{Op: ipc.OpRegister, Session: &ipc.Session{
 		ID: "aaaa1111", PID: 101, Cwd: "/work/a", Pane: "%1", TmuxSocket: h.tmuxSocket, Version: "9.9.9",
@@ -419,7 +423,7 @@ func TestStatus(t *testing.T) {
 
 	h.tg.Send(owner, "/status")
 	got := h.until("status", func(m fake.Sent) bool { return strings.Contains(m.Text, "🩺 Status") })
-	for _, s := range []string{"ctg 0.3.0", "v9.9.9", "hooks: out of date", "mcp: installed", "service: not installed", "1 a · 9.9.9", "Last error: none"} {
+	for _, s := range []string{"ctg 0.3.0", "v9.9.9", "~/.claude: hooks out of date, mcp installed\n", "service: not installed", "1 a · 9.9.9", "Last error: none"} {
 		if !strings.Contains(got.Text, s) {
 			t.Errorf("status missing %q:\n%s", s, got.Text)
 		}
