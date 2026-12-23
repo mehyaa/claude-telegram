@@ -35,13 +35,14 @@ func With(unset []string, env map[string]string) string {
 	return s
 }
 
-// Command is `tmux new-session` on the default server (Q72).
+// Command is `tmux new-session` on the default server (Q72). It prints the
+// new pane and the server's socket.
 func Command(shell, session, window, dir, script string) []string {
 	if shell == "" {
 		shell = "/bin/bash"
 	}
 	window = strings.ReplaceAll(window, "\n", " ")
-	return []string{"new-session", "-d", "-s", session, "-n", window, "-c", dir, "--", shell, "-lic", script}
+	return []string{"new-session", "-d", "-s", session, "-n", window, "-c", dir, "-P", "-F", "#{pane_id} #{socket_path}", "--", shell, "-lic", script}
 }
 
 func quote(s string) string {

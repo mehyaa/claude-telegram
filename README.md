@@ -154,6 +154,7 @@ branch.
 | 📡 monitor | a background monitor is still running |
 | 🤖 agent | a background agent is still running |
 | 🕸 👥 ☁️ 🔌 🧵 | a workflow, a teammate, a cloud session, an MCP task, or another kind of background work is still running |
+| ⏳ starting | started from Telegram, and not checked in yet |
 | 💤 idle | the turn has ended, and no background work will come back to the session |
 | 💤⏰ | idle, and the session will wake itself |
 
@@ -333,6 +334,13 @@ skipping hidden directories and dependency directories unless the query
 itself has the dot. One match starts. Two to eight become buttons. More
 than that asks you to narrow it. A missing folder needs a tap on Create.
 A path that resolves outside home is refused. Nothing runs as root.
+
+A session is listed as ⏳ starting until it checks in. In a folder Claude Code
+does not trust yet, it first asks whether to trust it. After New, the bot
+passes that on, with the folder or repository that would be trusted. 🔐 Trust
+takes a second tap, because it lasts. Cancel closes the pane. When the session
+has not checked in after 15 seconds for another reason, such as a question
+about an MCP server, the bot shows its 📺 Screen.
 
 With several Claude Code config folders, New also asks which account to use,
 the last used first. An account is named after its folder: `~/.claude-work`

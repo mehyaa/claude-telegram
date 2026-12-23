@@ -152,6 +152,9 @@ const askedJustNow = time.Minute
 
 // mark is the short state on a list button (Q57).
 func (s *session) mark() string {
+	if s.Starting != nil {
+		return "⏳"
+	}
 	if s.hasDialog() {
 		return "❓"
 	}
@@ -172,6 +175,8 @@ func (s *session) mark() string {
 func (s *session) stateLabel() string {
 	m := s.mark()
 	switch m {
+	case "⏳":
+		return "⏳ starting"
 	case "❓":
 		return "❓ waiting"
 	case "💤⏰":

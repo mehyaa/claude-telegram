@@ -246,6 +246,46 @@ func emptyPrompt(s screen.Screen) string {
 	return ""
 }
 
+// Trust answers Yes when Claude Code asks whether to trust folder. No is
+// marked at first, so Enter waits until Yes is.
+func (dr *Driver) Trust(folder string) error {
+	asks := func(yes bool) func(screen.Screen) string {
+		return func(s screen.Screen) string {
+			switch {
+			case s.Trust == nil:
+				return "something other than that question"
+			case s.Trust.Folder != folder:
+				return "the question for " + s.Trust.Folder
+			case yes && !s.Trust.Yes:
+				return "No marked"
+			}
+			return ""
+		}
+	}
+	s, err := dr.await("the question whether to trust "+folder, asks(false))
+	if err != nil {
+		return err
+	}
+	if !s.Trust.Yes {
+		if err := dr.keys("Down"); err != nil {
+			return err
+		}
+		if _, err := dr.await("Yes marked", asks(true)); err != nil {
+			return err
+		}
+	}
+	if err := dr.keys("Enter"); err != nil {
+		return err
+	}
+	_, err = dr.await("the question gone", func(s screen.Screen) string {
+		if s.Trust != nil {
+			return "it still"
+		}
+		return ""
+	})
+	return err
+}
+
 // Interrupt presses Esc once, which stops a running turn (Q5), and waits
 // until the turn has stopped. It also cancels an open dialog.
 func (dr *Driver) Interrupt() error {

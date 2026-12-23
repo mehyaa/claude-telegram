@@ -216,6 +216,12 @@ func (d *Daemon) deliver(s *session, text string) {
 }
 
 func (d *Daemon) endConfirm(s *session) view {
+	if s.Starting != nil {
+		return view{fmt.Sprintf("%s\n\nEnd %s?\nIt is still starting. This closes its tmux pane.", d.header(), s.ref()), keyboard(
+			row(button("🛑 End it", "ey:"+s.scope())),
+			row(button("« "+s.ref(), "s:"+s.scope())),
+		)}
+	}
 	if s.Pane == "" {
 		text := fmt.Sprintf("%s\n\nRemove %s from the list?\nIt isn't running in tmux, so this only forgets it here.", d.header(), s.ref())
 		return view{text, keyboard(
@@ -239,6 +245,10 @@ func (d *Daemon) endConfirm(s *session) view {
 }
 
 func (d *Daemon) endSession(s *session) {
+	if s.Starting != nil {
+		d.stopStarting(s)
+		return
+	}
 	if s.Pane == "" {
 		ref := s.ref()
 		d.end(s.ID)

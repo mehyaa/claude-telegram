@@ -2,13 +2,15 @@
 // Claude Code 2.1.308 does, so typing can be tested in a real tmux without a
 // model.
 //
-//	stubtui <log> prompt|slowprompt|busy|permission [spec-json]
+//	stubtui <log> prompt|slowprompt|busy|permission|trust [spec-json]
 //
 // slowprompt keeps a sent prompt on screen for 500 ms before clearing it.
 // busy is the prompt with a turn running, which Esc stops. Like Claude Code,
 // the stub reads Esc and a character arriving together as Alt+character.
 // permission is an open dialog, for the remote keyboard and for what must not
 // be typed into; it takes {"title": …, "body": […], "options": […]}.
+// trust asks whether to trust the folder in {"title": …}; Yes leads to the
+// prompt, No ends the program.
 // Every key and every outcome is appended to <log> as a JSON line. After a
 // dialog ends the stub shows an empty prompt box.
 package main
@@ -68,7 +70,7 @@ func main() {
 	if len(os.Args) > 3 {
 		spec = []byte(os.Args[3])
 	}
-	if a.mode == "permission" {
+	if a.mode == "permission" || a.mode == "trust" {
 		var in struct {
 			Title   string
 			Body    []string
@@ -201,6 +203,17 @@ func (a *app) press(key string) {
 	switch a.mode {
 	case "permission":
 		a.pressPermission(key)
+	case "trust":
+		switch {
+		case key == "Down":
+			a.cursor = 2
+		case key == "Up":
+			a.cursor = 1
+		case key == "Enter" && a.cursor == 2:
+			a.done(map[string]any{"trust": a.title})
+		case key == "Enter" || key == "Escape":
+			os.Exit(1)
+		}
 	case "prompt":
 		a.pressPrompt(key)
 	}
@@ -267,6 +280,14 @@ func cur(on bool) string {
 		return "❯ "
 	}
 	return "  "
+}
+
+func (a *app) drawTrust() []string {
+	return []string{
+		rule, " Trust this folder?", "", " " + a.title, "", " Files here can run code without asking. Learn more", "",
+		" " + cur(a.cursor == 1) + "No, exit", " " + cur(a.cursor == 2) + "Yes, I trust this folder", "",
+		" enter to confirm · esc to cancel",
+	}
 }
 
 func (a *app) drawPermission() []string {
@@ -347,6 +368,8 @@ func (a *app) draw() {
 	switch a.mode {
 	case "permission":
 		l = a.drawPermission()
+	case "trust":
+		l = a.drawTrust()
 	default:
 		l = a.drawPrompt()
 	}

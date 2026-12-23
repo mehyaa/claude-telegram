@@ -227,7 +227,7 @@ func (d *Daemon) startNew(dir string) {
 		d.askAccount("Which account for "+name+"?", "na")
 		return
 	}
-	if err := d.spawn(tmuxName, name, dir, prompt, "", f); err != nil {
+	if err := d.spawn(tmuxName, name, dir, prompt, "", f, true); err != nil {
 		d.reply("Couldn't start "+tmuxName+": "+err.Error()+".", nil)
 		return
 	}
@@ -363,7 +363,7 @@ func (d *Daemon) startResume(p launch.Past, chosen, account string) {
 		d.askAccount("ctg can't tell which account "+name+" ran with. Which one now?", "ra")
 		return
 	}
-	if err := d.spawn(tmuxName, name, p.Dir, "", p.ID, f); err != nil {
+	if err := d.spawn(tmuxName, name, p.Dir, "", p.ID, f, false); err != nil {
 		d.reply("Couldn't resume "+tmuxName+": "+err.Error()+".", nil)
 		return
 	}
@@ -401,15 +401,17 @@ func (d *Daemon) applyRename(s *session) {
 	d.typeInto(s, "/rename "+name, false)
 }
 
-func (d *Daemon) spawn(tmuxName, name, dir, prompt, resumeID string, f accounts.Folder) error {
+func (d *Daemon) spawn(tmuxName, name, dir, prompt, resumeID string, f accounts.Folder, fresh bool) error {
 	shell := os.Getenv("SHELL")
 	window := name + ": " + launch.Short(d.home(), dir)
-	return d.spawnArgs(launch.Command(shell, tmuxName, clipRunes(window, 80), dir, launch.Script(d.accountEnv(f), resumeID, name, prompt)))
-}
-
-func (d *Daemon) spawnArgs(args []string) error {
-	_, err := d.tmux(args...)
-	return err
+	out, err := d.tmux(launch.Command(shell, tmuxName, clipRunes(window, 80), dir, launch.Script(d.accountEnv(f), resumeID, name, prompt))...)
+	if err != nil {
+		return err
+	}
+	if pane, socket, ok := strings.Cut(strings.TrimSpace(string(out)), " "); ok {
+		d.noteStarting(name, dir, pane, socket, fresh)
+	}
+	return nil
 }
 
 // occupant reports whether tmux session name exists on the default server,
