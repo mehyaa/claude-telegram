@@ -234,7 +234,7 @@ func (d *Daemon) apply(s *session, events []transcript.Event) {
 				if s.toolUses[e.ToolID].name == "Monitor" {
 					kind = "monitor"
 				}
-				d.startTask(s, e.StartID, kind, s.toolDescs[e.ToolID])
+				d.startTask(s, e.StartID, kind, s.toolDescs[e.ToolID], e.Output)
 			}
 			if id := s.stopIDs[e.ToolID]; id != "" {
 				delete(s.stopIDs, e.ToolID)

@@ -566,6 +566,9 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		} else if req.Crons != nil {
 			s.Crons = *req.Crons
 		}
+		if req.Crons != nil {
+			s.setWakes(req.Wakes, d.now())
+		}
 		if req.Name != nil {
 			s.Name = *req.Name
 		}
@@ -599,6 +602,12 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		if !replay {
 			d.blocked(s, req.Item.Summary, req.Note, req.Item.Agent != "")
 		}
+	case ipc.OpArtifact:
+		s := d.byID(req.SessionID)
+		if s == nil || req.Artifact == nil {
+			return fail("unknown session %q", req.SessionID)
+		}
+		d.published(s, *req.Artifact, replay)
 	case ipc.OpEnd:
 		d.end(req.SessionID)
 	case ipc.OpItemAdd:

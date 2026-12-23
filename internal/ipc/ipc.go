@@ -26,6 +26,7 @@ const (
 	OpAsk      = "item.ask"       // a dialog opened and its hook waits for the answer; Item is set
 	OpItemDone = "item.close"     // that something was dealt with; Key and Note
 	OpPair     = "pair"           // start pairing; the response has Code
+	OpArtifact = "artifact"       // the session published a page; Artifact is set
 	OpBlocked  = "blocked"        // auto mode refused an action; Item says which, Note why
 	OpSend     = "send"           // push Markdown to the paired chat; Text is set
 	OpSendFile = "send.file"      // send the file at Path to the paired chat; Text is its caption
@@ -55,10 +56,12 @@ type Request struct {
 	State      string    `json:"state,omitempty"`
 	Name       *string   `json:"name,omitempty"`
 	Cwd        string    `json:"cwd,omitempty"`
-	Prompt     string    `json:"prompt,omitempty"`  // OpUpdate: the start of a submitted prompt (Q21)
-	Reply      string    `json:"reply,omitempty"`   // OpUpdate at a turn's end: the model's last reply (Q22)
-	Tasks      *[]Task   `json:"tasks,omitempty"`   // Stop: background_tasks, replacing the session's list (Q82)
-	Crons      *int      `json:"crons,omitempty"`   // Stop: how many session_crons are pending
+	Prompt     string    `json:"prompt,omitempty"` // OpUpdate: the start of a submitted prompt (Q21)
+	Reply      string    `json:"reply,omitempty"`  // OpUpdate at a turn's end: the model's last reply (Q22)
+	Tasks      *[]Task   `json:"tasks,omitempty"`  // Stop: background_tasks, replacing the session's list (Q82)
+	Crons      *int      `json:"crons,omitempty"`  // Stop: how many session_crons are pending
+	Wakes      []Wake    `json:"wakes,omitempty"`  // Stop: what those are
+	Artifact   *Artifact `json:"artifact,omitempty"`
 	Failure    *Failure  `json:"failure,omitempty"` // StopFailure: the turn ended on an error
 	Item       *Item     `json:"item,omitempty"`
 	Key        string    `json:"key,omitempty"`
@@ -66,6 +69,20 @@ type Request struct {
 	Text       string    `json:"text,omitempty"`        // OpSend: Markdown body
 	Path       string    `json:"path,omitempty"`        // OpSendFile: absolute
 	SessionNum int       `json:"session_num,omitempty"` // OpSend, OpSendFile: optional session number
+}
+
+// Wake is a scheduled wake-up from a Stop hook's session_crons.
+type Wake struct {
+	Schedule  string `json:"schedule"` // a cron expression, in local time
+	Recurring bool   `json:"recurring,omitempty"`
+	Prompt    string `json:"prompt,omitempty"`
+}
+
+// Artifact is a page published on claude.ai.
+type Artifact struct {
+	URL   string `json:"url"`
+	Title string `json:"title,omitempty"`
+	New   bool   `json:"new,omitempty"` // its first publish, not an update
 }
 
 // Failure is why a turn ended without a reply.

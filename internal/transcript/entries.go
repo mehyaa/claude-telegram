@@ -793,6 +793,28 @@ func ToolSummary(name string, input json.RawMessage) string {
 	return "used " + name
 }
 
+// SubagentLast is what a subagent last said or did, from the end of its
+// transcript.
+func SubagentLast(tail []byte) string {
+	last := ""
+	for raw := range bytes.Lines(tail) {
+		var l line
+		var blocks []block
+		if json.Unmarshal(raw, &l) != nil || l.Type != "assistant" || json.Unmarshal(l.Message.Content, &blocks) != nil {
+			continue
+		}
+		for _, b := range blocks {
+			switch {
+			case b.Type == "text" && strings.TrimSpace(b.Text) != "":
+				last = strings.TrimSpace(b.Text)
+			case b.Type == "tool_use":
+				last = ToolSummary(b.Name, b.Input)
+			}
+		}
+	}
+	return last
+}
+
 func answerVia(text string) string {
 	m := answerToRE.FindStringSubmatch(strings.TrimSpace(text))
 	if m == nil {

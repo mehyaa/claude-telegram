@@ -164,6 +164,12 @@ The background icons also sit beside ⚙️ during a turn, and they combine when
 more than one kind is left. The session view counts the active ones on their own
 line. `/legend` lists every icon.
 
+🧵 Background, in the session view, lists what runs there: its kind, what it is
+for, how long it has run, and the last lines of its output. For an agent that is
+what it last said or did. It changes nothing; to stop a task, use `/tasks` on
+📺 Screen. A session that will wake itself shows when, whether that repeats, and
+the start of the prompt.
+
 A session that is not in tmux is read-only. Text and files still reach it,
 through Claude Code's mailbox, as a message that is not you: it carries no
 authority and is never an approval.
@@ -196,6 +202,11 @@ billing problem, or the API failing. The session shows ⛔ until it works again,
 and a second ping says when it went on by itself, as Claude Code can do after a
 usage limit. Sessions that hit the same limit share one ping, which grows
 silently. Turning idle pings off does not stop these; a mute does.
+
+The first time a session publishes an artifact, a ping brings its title and a
+button that opens it. Updates are silent. An artifact starts private, so the
+browser on the phone must be signed in to the account that published it. The
+session view keeps buttons for the latest ones.
 
 In auto mode a blocked action opens no dialog, so a ping says what was blocked
 and why. Blocks within 5 minutes share one message. It has no button to allow

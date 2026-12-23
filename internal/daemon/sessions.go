@@ -20,40 +20,42 @@ import (
 )
 
 type session struct {
-	ID         string    `json:"id"`
-	Num        int       `json:"num"`
-	PID        int       `json:"pid,omitempty"`
-	ProcStart  string    `json:"proc_start,omitempty"` // with PID, tells a reused PID apart
-	Cwd        string    `json:"cwd"`
-	Branch     string    `json:"branch,omitempty"`
-	Name       string    `json:"name,omitempty"`
-	Pane       string    `json:"pane,omitempty"`
-	TmuxSocket string    `json:"tmux_socket,omitempty"`
-	Mailbox    string    `json:"mailbox,omitempty"`
-	Transcript string    `json:"transcript,omitempty"`
-	ReadTo     int64     `json:"read_to,omitempty"` // how far the transcript has been read
-	Version    string    `json:"version,omitempty"`
-	Account    string    `json:"account,omitempty"`  // its config folder
-	Starting   *starting `json:"starting,omitempty"` // set until a session ctg started checks in
-	Busy       bool      `json:"busy"`
-	Ran        bool      `json:"ran,omitempty"`         // a turn has started or ended (Q58)
-	TurnFrom   string    `json:"turn_from,omitempty"`   // terminal, telegram, or task
-	Tasks      []bgTask  `json:"tasks,omitempty"`       // background work still running (Q82)
-	Crons      int       `json:"crons,omitempty"`       // pending scheduled wake-ups
-	IdleAt     time.Time `json:"idle_at,omitzero"`      // when this idle stretch began
-	AskedAt    time.Time `json:"asked_at,omitzero"`     // when a question was last pinged
-	Pinged     bool      `json:"idle_pinged,omitempty"` // the one idle ping was sent or skipped
-	RemindAt   int       `json:"remind_at,omitempty"`   // next reminder index; -1 after the last line
-	RemindFrom time.Time `json:"remind_from,omitzero"`  // what that index counts from
-	SeenAt     time.Time `json:"seen_at,omitzero"`      // when the owner last opened it
-	Failed     *failed   `json:"failed,omitempty"`      // its last turn ended on an error (failure.go)
-	Pings      *bool     `json:"pings,omitempty"`       // nil follows the global setting (Q58)
-	Reminders  *bool     `json:"reminders,omitempty"`   // the same, for reminders
-	NextItem   int       `json:"next_item"`
-	Items      []*item   `json:"items,omitempty"`
-	Cards      []*card   `json:"cards,omitempty"` // the messages with its open questions
-	Was        []string  `json:"was,omitempty"`   // the IDs it had before a /clear
-	Files      []string  `json:"files,omitempty"` // uploads waiting for the next message (Q75)
+	ID         string     `json:"id"`
+	Num        int        `json:"num"`
+	PID        int        `json:"pid,omitempty"`
+	ProcStart  string     `json:"proc_start,omitempty"` // with PID, tells a reused PID apart
+	Cwd        string     `json:"cwd"`
+	Branch     string     `json:"branch,omitempty"`
+	Name       string     `json:"name,omitempty"`
+	Pane       string     `json:"pane,omitempty"`
+	TmuxSocket string     `json:"tmux_socket,omitempty"`
+	Mailbox    string     `json:"mailbox,omitempty"`
+	Transcript string     `json:"transcript,omitempty"`
+	ReadTo     int64      `json:"read_to,omitempty"` // how far the transcript has been read
+	Version    string     `json:"version,omitempty"`
+	Account    string     `json:"account,omitempty"`  // its config folder
+	Starting   *starting  `json:"starting,omitempty"` // set until a session ctg started checks in
+	Busy       bool       `json:"busy"`
+	Ran        bool       `json:"ran,omitempty"`         // a turn has started or ended (Q58)
+	TurnFrom   string     `json:"turn_from,omitempty"`   // terminal, telegram, or task
+	Tasks      []bgTask   `json:"tasks,omitempty"`       // background work still running (Q82)
+	Crons      int        `json:"crons,omitempty"`       // pending scheduled wake-ups
+	Wakes      []wake     `json:"wakes,omitempty"`       // what those are
+	Artifacts  []artifact `json:"artifacts,omitempty"`   // what it published, the newest first
+	IdleAt     time.Time  `json:"idle_at,omitzero"`      // when this idle stretch began
+	AskedAt    time.Time  `json:"asked_at,omitzero"`     // when a question was last pinged
+	Pinged     bool       `json:"idle_pinged,omitempty"` // the one idle ping was sent or skipped
+	RemindAt   int        `json:"remind_at,omitempty"`   // next reminder index; -1 after the last line
+	RemindFrom time.Time  `json:"remind_from,omitzero"`  // what that index counts from
+	SeenAt     time.Time  `json:"seen_at,omitzero"`      // when the owner last opened it
+	Failed     *failed    `json:"failed,omitempty"`      // its last turn ended on an error (failure.go)
+	Pings      *bool      `json:"pings,omitempty"`       // nil follows the global setting (Q58)
+	Reminders  *bool      `json:"reminders,omitempty"`   // the same, for reminders
+	NextItem   int        `json:"next_item"`
+	Items      []*item    `json:"items,omitempty"`
+	Cards      []*card    `json:"cards,omitempty"` // the messages with its open questions
+	Was        []string   `json:"was,omitempty"`   // the IDs it had before a /clear
+	Files      []string   `json:"files,omitempty"` // uploads waiting for the next message (Q75)
 
 	tail      *transcript.Tail
 	toolUses  map[string]toolUse  // by tool_use_id, from the transcript
@@ -75,6 +77,7 @@ type bgTask struct {
 	Kind  string    `json:"kind"`
 	Desc  string    `json:"desc,omitempty"`
 	Since time.Time `json:"since,omitzero"`
+	Out   string    `json:"out,omitempty"` // where its output goes, when that is known
 	Own   bool      `json:"own,omitempty"` // the session's own transcript showed it start; otherwise a subagent started it
 }
 
@@ -118,6 +121,11 @@ type item struct {
 
 	replay     func(*drive.Driver) error // last answer, for 🔁 Retry (Q65)
 	replayWhat string
+}
+
+// openButton opens the session's menu as a new message, under a ping.
+func openButton(s *session) telegram.InlineKeyboardButton {
+	return button("Open "+fmt.Sprint(s.Num), "o:"+s.scope())
 }
 
 const labelMax = 24
@@ -382,7 +390,7 @@ func (d *Daemon) ping(s *session, it *item) {
 	kb := keyboard(row(
 		button("Answer", "a:"+s.scope()+":"+it.Num),
 		button("✖ Dismiss", "dm:"+s.scope()+":"+it.Num),
-		button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()),
+		openButton(s),
 	))
 	tag, sid := s.tag(), s.ID
 	src := d.mask(s, it.sourceJSON())

@@ -88,7 +88,7 @@ func (d *Daemon) bundleView(b *bundle) view {
 	var r []telegram.InlineKeyboardButton
 	for _, id := range b.Sessions {
 		if s := d.byOldID(id); s != nil && len(r) < 8 {
-			r = append(r, button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()))
+			r = append(r, openButton(s))
 		}
 	}
 	v := view{telegram.Clip(b.Head+"\n"+strings.Join(lines, "\n"), 4000), nil}
