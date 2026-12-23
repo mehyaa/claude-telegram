@@ -122,6 +122,7 @@ func (h *harness) config() Config {
 			}
 			return ""
 		},
+		Environ:      func(int) []string { return nil },
 		PollTimeout:  1,
 		ClientActive: func(string, string, time.Time) bool { return false },
 		Home:         filepath.Dir(h.paths.Socket),

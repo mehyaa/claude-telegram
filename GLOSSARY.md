@@ -24,6 +24,10 @@ _Avoid_: User, admin
 A folder where Claude Code keeps one account's settings, sign-in, and history: `~/.claude`, or the one `CLAUDE_CONFIG_DIR` names. An owner can have several, and they can share parts through symlinks.
 _Avoid_: Profile, workspace
 
+**Account**:
+What a session is started as: a config folder, with the provider switch its sessions run with, such as Bedrock. It has a short label the owner can change.
+_Avoid_: Login, user
+
 **Paired chat**:
 The single Telegram chat the bridge accepts.
 _Avoid_: Allowlist, login

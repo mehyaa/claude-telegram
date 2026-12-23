@@ -56,8 +56,8 @@ type Config struct {
 	// Home is the directory new sessions search under. Empty means the
 	// owner's home directory.
 	Home string
-	// Projects is ~/.claude/projects, or a stand-in in tests.
-	Projects string
+	// Environ is a live process's environment.
+	Environ func(pid int) []string
 	// Tmux runs a command on the default tmux server. Nil means tmux.Default.
 	Tmux func(args ...string) ([]byte, error)
 	// Version is what /status reports. Empty in tests.
@@ -127,6 +127,9 @@ func New(cfg Config) *Daemon {
 	if cfg.ProcStart == nil {
 		cfg.ProcStart = procStart
 	}
+	if cfg.Environ == nil {
+		cfg.Environ = environ
+	}
 	if cfg.Branch == nil {
 		cfg.Branch = gitBranch
 	}
@@ -184,6 +187,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	err = d.load()
 	if err == nil {
 		d.prune()
+		for _, s := range d.st.Sessions {
+			d.noteAccount(s)
+		}
 		if d.chatID == 0 {
 			code := d.startPairing()
 			fmt.Fprintf(d.cfg.Out, "ctg: not paired yet. Send this code to the bot from your Telegram account: %s\n"+
@@ -336,7 +342,10 @@ type state struct {
 	Follows  []*follow  `json:"follows,omitempty"` // sessions being streamed
 	Await    *awaiting  `json:"await,omitempty"`   // the text the owner was asked to type next
 	Prefs    prefs      `json:"prefs,omitempty"`
-	Version  string     `json:"version,omitempty"` // the ctg that ran last
+	// Accounts is what is known of each config folder, by its path.
+	Accounts map[string]*account `json:"accounts,omitempty"`
+	LastNew  string              `json:"last_new,omitempty"` // the config folder /new used last
+	Version  string              `json:"version,omitempty"`  // the ctg that ran last
 	// Claude says, per Claude Code version and path, that it works or what
 	// doesn't (compat.go).
 	Claude map[string]map[string]string `json:"claude,omitempty"`

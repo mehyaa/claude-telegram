@@ -5,10 +5,12 @@
 package accounts
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 const EnvVar = "CLAUDE_CONFIG_DIR"
@@ -95,4 +97,61 @@ func isDir(p string) bool {
 func isFile(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && !fi.IsDir()
+}
+
+// Account is the ID of the account signed in there, or "".
+func (f Folder) Account() string {
+	b, err := os.ReadFile(f.Config())
+	if err != nil {
+		return ""
+	}
+	var c struct {
+		OAuth struct {
+			ID string `json:"accountUuid"`
+		} `json:"oauthAccount"`
+	}
+	json.Unmarshal(b, &c)
+	return c.OAuth.ID
+}
+
+// Projects is where the folder's history really is: folders can share it.
+func (f Folder) Projects() string { return Target(filepath.Join(f.Path, "projects")) }
+
+// used is when Claude Code last kept something for a session in the folder.
+// These parts stay with a folder even when it shares its history.
+func (f Folder) used(session string) time.Time {
+	var last time.Time
+	for _, dir := range []string{"session-env", "file-history"} {
+		if fi, err := os.Stat(filepath.Join(f.Path, dir, session)); err == nil && fi.ModTime().After(last) {
+			last = fi.ModTime()
+		}
+	}
+	return last
+}
+
+// Owner finds the folder a session last ran with. projects is where its
+// transcript is, and account the account it names, if it does. ok is false
+// when it can't be told.
+func Owner(folders []Folder, projects, session, account string) (f Folder, ok bool) {
+	var left []Folder
+	for _, f := range folders {
+		if f.Projects() == projects {
+			left = append(left, f)
+		}
+	}
+	if len(left) > 1 && account != "" {
+		if same := slices.DeleteFunc(slices.Clone(left), func(f Folder) bool { return f.Account() != account }); len(same) > 0 {
+			left = same
+		}
+	}
+	if len(left) == 1 {
+		return left[0], true
+	}
+	var last time.Time
+	for _, c := range left {
+		if t := c.used(session); t.After(last) {
+			f, last, ok = c, t, true
+		}
+	}
+	return f, ok
 }

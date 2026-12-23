@@ -270,7 +270,7 @@ A short diff is inline. A long one, or 📄 As file, arrives as a document.
 
 `/grep [n] <text>` searches transcripts, ignoring case. A session number
 searches that session. From the list, 🔎 Search covers every session from
-the last 30 days. Up to 10 hits. 📜 Around shows the five messages around
+the last 30 days, in every config folder. Up to 10 hits. 📜 Around shows the five messages around
 one.
 
 The session view shows `ctx` as a percentage of the model's window. The
@@ -334,6 +334,14 @@ itself has the dot. One match starts. Two to eight become buttons. More
 than that asks you to narrow it. A missing folder needs a tap on Create.
 A path that resolves outside home is refused. Nothing runs as root.
 
+With several Claude Code config folders, New also asks which account to use,
+the last used first. An account is named after its folder: `~/.claude-work`
+is `work`, and `~/.claude` is `default`. 👤 Accounts in `/settings` renames
+them. ctg starts the session with that folder as `CLAUDE_CONFIG_DIR`. It also
+passes on the provider switch, such as `CLAUDE_CODE_USE_BEDROCK`, that it last
+saw a session of that account run with. An account it has seen no session of
+is marked ⚠️: start one in a terminal first if it needs such a variable.
+
 ⏪ Resume and `/resume [text]` list past sessions, newest first, ten a
 page, across projects. Text filters the label, the branch, and the folder.
 The list leaves out the same sessions the in-terminal picker hides:
@@ -342,6 +350,11 @@ One that is already running is selected. Resume uses the session's original
 folder, anywhere that folder still exists and can be read, including
 outside home. A missing folder is refused. If the name already belongs to
 a different conversation, the bot asks for another.
+
+Resume lists the history of every config folder, and a history that folders
+share once. A session is resumed with the account it last ran with, named in
+the list. The transcript says which, or the files Claude Code kept for the
+session in one of the folders. When neither tells, the bot asks.
 
 The shell wrapper, installed by the `shell` step above, is what puts a
 terminal `claude` into tmux. One bare word is a name. A quoted prompt, an

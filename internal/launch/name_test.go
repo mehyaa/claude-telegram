@@ -30,13 +30,13 @@ func TestSessionName(t *testing.T) {
 }
 
 func TestScriptQuotes(t *testing.T) {
-	if got := Script("", "my-app", "fix the 'bug'"); got != `exec claude --name 'my-app' 'fix the '\''bug'\'''` {
+	if got := Script("", "", "my-app", "fix the 'bug'"); got != `exec claude --name 'my-app' 'fix the '\''bug'\'''` {
 		t.Fatalf("script: %s", got)
 	}
-	if got := Script("11111111-1111-4111-8111-111111111111", "my-app", "nope"); got != `exec claude --resume '11111111-1111-4111-8111-111111111111'` {
+	if got := Script("", "11111111-1111-4111-8111-111111111111", "my-app", "nope"); got != `exec claude --resume '11111111-1111-4111-8111-111111111111'` {
 		t.Fatalf("resume script: %s", got)
 	}
-	args := Command("/bin/bash", "claude-my-app", "my-app: ~/work", "/home/user/work", Script("", "my-app", ""))
+	args := Command("/bin/bash", "claude-my-app", "my-app: ~/work", "/home/user/work", Script("", "", "my-app", ""))
 	if args[0] != "new-session" || args[1] != "-d" || args[3] != "claude-my-app" || args[7] != "/home/user/work" {
 		t.Fatalf("args %q", args)
 	}

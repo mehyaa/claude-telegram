@@ -33,6 +33,7 @@ type session struct {
 	Transcript string    `json:"transcript,omitempty"`
 	ReadTo     int64     `json:"read_to,omitempty"` // how far the transcript has been read
 	Version    string    `json:"version,omitempty"`
+	Account    string    `json:"account,omitempty"` // its config folder
 	Busy       bool      `json:"busy"`
 	Ran        bool      `json:"ran,omitempty"`         // a turn has started or ended (Q58)
 	TurnFrom   string    `json:"turn_from,omitempty"`   // terminal, telegram, or task
@@ -217,6 +218,7 @@ func (d *Daemon) register(in ipc.Session, branch string) *session {
 	if in.Name != "" {
 		s.Name = in.Name
 	}
+	d.noteAccount(s)
 	return s
 }
 

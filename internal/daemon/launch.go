@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
+	"github.com/mehyaa/claude-telegram/internal/accounts"
 	"github.com/mehyaa/claude-telegram/internal/launch"
 	"github.com/mehyaa/claude-telegram/internal/telegram"
 	"github.com/mehyaa/claude-telegram/internal/tmux"
@@ -22,6 +22,8 @@ type draft struct {
 	Matches []string
 	Create  string
 	Past    *launch.Past
+	Dir     string // the folder picked, while the account is asked
+	Account string // the config folder to start it with, once picked
 }
 
 func (d *Daemon) home() string {
@@ -33,13 +35,6 @@ func (d *Daemon) home() string {
 		return ""
 	}
 	return h
-}
-
-func (d *Daemon) projects() string {
-	if d.cfg.Projects != "" {
-		return d.cfg.Projects
-	}
-	return filepath.Join(d.home(), ".claude", "projects")
 }
 
 func (d *Daemon) tmux(args ...string) ([]byte, error) {
@@ -60,7 +55,7 @@ func (d *Daemon) ask(text, placeholder string) {
 
 func launchAwait(action string) bool {
 	switch action {
-	case "newname", "newdir", "resumename":
+	case "newname", "newdir", "resumename", "account":
 		return true
 	}
 	return false
@@ -210,7 +205,8 @@ func (d *Daemon) startNew(dir string) {
 		d.askNew()
 		return
 	}
-	name, prompt := d.draft.Name, d.draft.Prompt
+	draft := *d.draft
+	name, prompt := draft.Name, draft.Prompt
 	d.draft = nil
 	d.st.Await = nil
 	tmuxName := "claude-" + name
@@ -224,11 +220,18 @@ func (d *Daemon) startNew(dir string) {
 		d.reply(tmuxName+" is already running, and it hasn't checked in. It will show on /list when it does.", nil)
 		return
 	}
-	if err := d.spawn(tmuxName, name, dir, prompt, ""); err != nil {
+	f, ok := d.folder(draft.Account)
+	if !ok {
+		draft.Dir = dir
+		d.draft = &draft
+		d.askAccount("Which account for "+name+"?", "na")
+		return
+	}
+	if err := d.spawn(tmuxName, name, dir, prompt, "", f); err != nil {
 		d.reply("Couldn't start "+tmuxName+": "+err.Error()+".", nil)
 		return
 	}
-	d.reply("🆕 Starting "+tmuxName+" in "+launch.Short(d.home(), dir)+".", nil)
+	d.reply("🆕 Starting "+tmuxName+" in "+launch.Short(d.home(), dir)+d.withAccount(f)+".", nil)
 }
 
 func (d *Daemon) cmdResume(args []string) {
@@ -238,7 +241,7 @@ func (d *Daemon) cmdResume(args []string) {
 func (d *Daemon) resumeView(filter string, page int) view {
 	d.st.Await = nil
 	d.draft = &draft{Kind: "resume", Filter: strings.TrimSpace(filter)}
-	all, err := launch.List(d.projects())
+	all, err := launch.List(d.histories()...)
 	if err != nil {
 		return view{"Couldn't read past sessions: " + err.Error() + ".", keyboard(row(button("« Sessions", "l")))}
 	}
@@ -260,7 +263,13 @@ func (d *Daemon) resumeView(filter string, page int) view {
 		return view{b.String(), keyboard(row(button("« Sessions", "l")))}
 	}
 	for i, p := range rows {
-		fmt.Fprintf(&b, "%d · %s\n", page*10+i+1, p.Line(d.home(), d.now()))
+		fmt.Fprintf(&b, "%d · %s", page*10+i+1, p.Line(d.home(), d.now()))
+		if folders := d.folders(); len(folders) > 1 {
+			if f, ok := accounts.Owner(folders, p.Projects, p.ID, p.Account); ok {
+				b.WriteString(" · 👤 " + d.accountLabel(f))
+			}
+		}
+		b.WriteString("\n")
 	}
 	var kb [][]telegram.InlineKeyboardButton
 	for i, p := range rows {
@@ -281,12 +290,12 @@ func (d *Daemon) resumeView(filter string, page int) view {
 }
 
 func (d *Daemon) pickResume(id string) {
-	p, ok := launch.Load(d.projects(), id)
+	p, ok := launch.Load(d.histories(), id)
 	if !ok {
 		d.reply("That session is no longer in the list.", nil)
 		return
 	}
-	d.startResume(p, "")
+	d.startResume(p, "", "")
 }
 
 func (d *Daemon) takeResumeName(text string) {
@@ -300,13 +309,14 @@ func (d *Daemon) takeResumeName(text string) {
 		d.ask("That isn't a session name. Use letters, digits, - and _, starting with a letter, at most 40 characters.", "name")
 		return
 	}
-	d.startResume(*d.draft.Past, name)
+	d.startResume(*d.draft.Past, name, "")
 }
 
 // startResume selects a session that is already running, or starts
 // `claude --resume` in its folder (Q49, Q50, Q88). chosen is empty when the
-// name should come from the session itself.
-func (d *Daemon) startResume(p launch.Past, chosen string) {
+// name should come from the session itself, and account when that can be told
+// from what the session left.
+func (d *Daemon) startResume(p launch.Past, chosen, account string) {
 	d.st.Await = nil
 	if s := d.byID(p.ID); s != nil {
 		d.draft = nil
@@ -344,7 +354,16 @@ func (d *Daemon) startResume(p launch.Past, chosen string) {
 		d.ask(tmuxName+" is a different session. Send another name.", "name")
 		return
 	}
-	if err := d.spawn(tmuxName, name, p.Dir, "", p.ID); err != nil {
+	f, ok := d.folder(account)
+	if !ok {
+		f, ok = accounts.Owner(d.folders(), p.Projects, p.ID, p.Account)
+	}
+	if !ok {
+		d.draft = &draft{Kind: "resume", Past: &p, Name: name}
+		d.askAccount("ctg can't tell which account "+name+" ran with. Which one now?", "ra")
+		return
+	}
+	if err := d.spawn(tmuxName, name, p.Dir, "", p.ID, f); err != nil {
 		d.reply("Couldn't resume "+tmuxName+": "+err.Error()+".", nil)
 		return
 	}
@@ -355,7 +374,7 @@ func (d *Daemon) startResume(p launch.Past, chosen string) {
 		d.rename[p.ID] = name
 	}
 	d.draft = nil
-	d.reply("⏪ Resuming "+tmuxName+" in "+launch.Short(d.home(), p.Dir)+".", nil)
+	d.reply("⏪ Resuming "+tmuxName+" in "+launch.Short(d.home(), p.Dir)+d.withAccount(f)+".", nil)
 }
 
 func (d *Daemon) selectSession(s *session) {
@@ -382,10 +401,10 @@ func (d *Daemon) applyRename(s *session) {
 	d.typeInto(s, "/rename "+name, false)
 }
 
-func (d *Daemon) spawn(tmuxName, name, dir, prompt, resumeID string) error {
+func (d *Daemon) spawn(tmuxName, name, dir, prompt, resumeID string, f accounts.Folder) error {
 	shell := os.Getenv("SHELL")
 	window := name + ": " + launch.Short(d.home(), dir)
-	return d.spawnArgs(launch.Command(shell, tmuxName, clipRunes(window, 80), dir, launch.Script(resumeID, name, prompt)))
+	return d.spawnArgs(launch.Command(shell, tmuxName, clipRunes(window, 80), dir, launch.Script(d.accountEnv(f), resumeID, name, prompt)))
 }
 
 func (d *Daemon) spawnArgs(args []string) error {

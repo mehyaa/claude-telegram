@@ -482,6 +482,9 @@ func (d *Daemon) takeText(m *telegram.Message, text string) {
 		return
 	}
 	switch a.Action {
+	case "account":
+		d.renameAccount(a.Key, text)
+		return
 	case "newname":
 		d.takeNewName(text)
 		return

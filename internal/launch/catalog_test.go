@@ -88,10 +88,10 @@ func TestCatalog(t *testing.T) {
 	if len(filtered) != 1 || filtered[0].ID != bareID || filtered[0].Label != "(session)" {
 		t.Fatalf("filter %+v", filtered)
 	}
-	if _, ok := Load(projects, side); ok {
+	if _, ok := Load([]string{projects}, side); ok {
 		t.Fatal("sidechain loaded")
 	}
-	if _, ok := Load(projects, oldID); ok {
+	if _, ok := Load([]string{projects}, oldID); ok {
 		t.Fatal("continued-in loaded")
 	}
 }
