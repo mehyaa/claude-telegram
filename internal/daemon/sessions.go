@@ -327,7 +327,9 @@ func (d *Daemon) end(id string) {
 		if d.st.Nums == nil {
 			d.st.Nums = map[string]numWas{}
 		}
-		d.st.Nums[id] = numWas{s.Num, d.now()}
+		for _, id := range append([]string{id}, s.Was...) {
+			d.st.Nums[id] = numWas{s.Num, d.now()}
+		}
 	}
 }
 

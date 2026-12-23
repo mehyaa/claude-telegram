@@ -68,6 +68,22 @@ func TestBackgroundStartHeardBeforeTheEnd(t *testing.T) {
 	}
 }
 
+func TestOriginalSessionComesBack(t *testing.T) {
+	h := newHarness(t).paired().start()
+	h.register("eeee0000", 100, "/work/z", "%0")
+	h.register("aaaa1111", 101, "/work/a", "%1")
+	h.toBackground("bbbb2222", "aaaa1111", 102)
+	h.call(ipc.Request{Op: ipc.OpEnd, SessionID: "bbbb2222", Moving: true})
+	if n := h.register("aaaa1111", 103, "/work/a", "%1"); n != 2 {
+		t.Fatalf("number %d", n)
+	}
+	h.call(ipc.Request{Op: ipc.OpEnd, SessionID: "aaaa1111"})
+	h.call(ipc.Request{Op: ipc.OpEnd, SessionID: "eeee0000"})
+	if n := h.register("bbbb2222", 104, "/work/a", "%1"); n != 2 {
+		t.Fatalf("number %d after a resume", n)
+	}
+}
+
 func TestMovingSessionThatNeverArrives(t *testing.T) {
 	h := newHarness(t).paired().start()
 	h.register("aaaa1111", 101, "/work/a", "%1")
