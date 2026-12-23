@@ -390,14 +390,14 @@ func (d *Daemon) remind() {
 			continue
 		}
 		if s.RemindAt >= len(reminderAfter) {
-			d.reply(fmt.Sprintf("💤 %s: no more reminders", s.titled()), nil)
+			d.say(s, fmt.Sprintf("💤 %s: no more reminders", s.titled()))
 			s.RemindAt = -1
 			continue
 		}
 		if d.now().Sub(s.IdleAt) < reminderAfter[s.RemindAt] {
 			continue
 		}
-		d.reply(fmt.Sprintf("💤 %s · %s%s", s.titled(), reminderLabel[s.RemindAt], s.waiting()), nil)
+		d.say(s, fmt.Sprintf("💤 %s · %s%s", s.titled(), reminderLabel[s.RemindAt], s.waiting()))
 		s.RemindAt++
 	}
 }

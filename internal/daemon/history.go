@@ -61,9 +61,10 @@ type renderedView struct {
 
 // paged is a message cut into pages (Q6).
 type paged struct {
-	head  string // the message's mark, "🤖 "
-	pages []string
-	next  int // the page /more sends next
+	session string // ID of the session it is from
+	head    string // the message's mark, "🤖 "
+	pages   []string
+	next    int // the page /more sends next
 }
 
 // entryHead is the mark repeated on later pages of a cut message.
@@ -103,13 +104,13 @@ func (d *Daemon) entryHead(s *session, e transcript.Entry) string {
 }
 
 // keepPages stores a cut message's pages and returns its ID.
-func (d *Daemon) keepPages(head string, pages []string) string {
+func (d *Daemon) keepPages(s *session, head string, pages []string) string {
 	if d.paged == nil {
 		d.paged = map[string]*paged{}
 	}
 	d.pagedSeq++
 	id := strconv.Itoa(d.pagedSeq)
-	d.paged[id] = &paged{head: head, pages: pages, next: 1}
+	d.paged[id] = &paged{head: head, pages: pages, next: 1, session: s.id()}
 	d.pagedOrder = append(d.pagedOrder, id)
 	for len(d.pagedOrder) > keepPaged {
 		delete(d.paged, d.pagedOrder[0])
@@ -232,7 +233,7 @@ func (d *Daemon) renderEntries(s *session, header string, entries []transcript.E
 			srcs = append(srcs, d.mask(s, e.Raw))
 		}
 		if len(pages) > 1 {
-			id := d.keepPages(d.entryHead(s, e), htmlPages)
+			id := d.keepPages(s, d.entryHead(s, e), htmlPages)
 			flush(keyboard(row(moreButton(id, 1, len(pages)))))
 		}
 	}
@@ -256,7 +257,7 @@ func (d *Daemon) renderEntries(s *session, header string, entries []transcript.E
 	return out
 }
 
-func (d *Daemon) sendRendered(rv renderedView, parseMode, kind, sessionRef string) {
+func (d *Daemon) sendRendered(rv renderedView, parseMode, kind string, s *session) {
 	chat := d.chatID
 	if chat == 0 {
 		return
@@ -265,6 +266,7 @@ func (d *Daemon) sendRendered(rv renderedView, parseMode, kind, sessionRef strin
 	srcs := rv.sources
 	text := rv.v.text
 	kb := rv.v.kb
+	sessionRef, sid := s.tag(), s.id()
 	d.send(func(ctx context.Context) {
 		m, err := d.tg.SendMessageMode(ctx, chat, text, parseMode, kb)
 		if err != nil {
@@ -277,6 +279,7 @@ func (d *Daemon) sendRendered(rv renderedView, parseMode, kind, sessionRef strin
 			MsgID:   m.MessageID,
 			Kind:    kind,
 			Session: sessionRef,
+			SID:     sid,
 			Mode:    parseMode,
 			Text:    text,
 			Buttons: btns,
@@ -307,7 +310,7 @@ func (d *Daemon) showLast(s *session, n int, mode string) {
 		}
 		emptyHeader := fmt.Sprintf("📜 <b>%s</b> · last %d · %s", htmlEscape(tag), n, modeName(mode))
 		if len(entries) == 0 {
-			d.sendRendered(renderedView{v: view{emptyHeader + "\n\nNothing yet.", nil}}, "HTML", "last", tag)
+			d.sendRendered(renderedView{v: view{emptyHeader + "\n\nNothing yet.", nil}}, "HTML", "last", d.byID(id))
 			return
 		}
 		s := d.byID(id)
@@ -321,11 +324,11 @@ func (d *Daemon) showLast(s *session, n int, mode string) {
 			}
 		}
 		if shown == 0 {
-			d.sendRendered(renderedView{v: view{emptyHeader + "\n\nNothing in this view.", nil}}, "HTML", "last", s.tag())
+			d.sendRendered(renderedView{v: view{emptyHeader + "\n\nNothing in this view.", nil}}, "HTML", "last", s)
 			return
 		}
 		for _, rv := range d.renderEntries(s, "", entries, mode, true) {
-			d.sendRendered(rv, "HTML", "last", s.tag())
+			d.sendRendered(rv, "HTML", "last", s)
 		}
 	}()
 }
@@ -456,7 +459,7 @@ func (d *Daemon) sendPage(id string, i int) {
 		kb = keyboard(row(moreButton(id, i+1, len(p.pages))))
 	}
 	d.lastPaged, p.next = id, i+1
-	d.sendMode(view{fmt.Sprintf("%s%s\n(%d/%d)", p.head, p.pages[i], i+1, len(p.pages)), kb}, "HTML")
+	d.sendAbout(d.chatID, view{fmt.Sprintf("%s%s\n(%d/%d)", p.head, p.pages[i], i+1, len(p.pages)), kb}, "HTML", origin{Session: p.session})
 }
 
 // cmdMore is /more: the next page of the message cut last.
@@ -702,7 +705,7 @@ func (d *Daemon) flushFollowSession(s *session, now bool) {
 		button("Open "+strconv.Itoa(s.Num), "o:"+s.scope()),
 	}
 	for _, rv := range d.renderEntries(s, "", fs.buf, mode, false, btns...) {
-		d.sendRendered(rv, "HTML", "follow", s.tag())
+		d.sendRendered(rv, "HTML", "follow", s)
 	}
 	fs.buf, fs.sent = nil, d.now()
 }

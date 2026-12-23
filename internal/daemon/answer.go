@@ -332,7 +332,7 @@ func (d *Daemon) showItem(s *session, it *item, msg int64) {
 		return
 	}
 	chat := d.chatID
-	tag := s.tag()
+	tag, sid := s.tag(), s.ID
 	src := d.mask(s, it.sourceJSON())
 	btns := buttonLabels(v.kb)
 	d.send(func(ctx context.Context) {
@@ -342,7 +342,7 @@ func (d *Daemon) showItem(s *session, it *item, msg int64) {
 			return
 		}
 		d.recordMessage(audit.MessageEntry{
-			Op: "send", MsgID: m.MessageID, Kind: "item", Session: tag, Mode: "HTML",
+			Op: "send", MsgID: m.MessageID, Kind: "item", Session: tag, SID: sid, Item: it.Key, Mode: "HTML",
 			Text: v.text, Buttons: btns, Sources: []string{src},
 		})
 		d.mu.Lock()
@@ -466,7 +466,7 @@ func (d *Daemon) onItem(q *telegram.CallbackQuery, parts []string) string {
 
 func (d *Daemon) askFor(s *session, it *item, action string, qi int, prompt string) {
 	d.st.Await = &awaiting{Session: s.ID, Key: it.Key, Action: action, QI: qi, Until: d.now().Add(awaitFor)}
-	d.reply(prompt, nil)
+	d.sendAbout(d.chatID, view{prompt, nil}, "", origin{s.ID, it.Key})
 }
 
 // takeText uses a message as the text asked for. Called with d.mu held.
@@ -515,7 +515,12 @@ func (d *Daemon) takeText(m *telegram.Message, text string) {
 		d.reply("Answer "+it.Num+" in the terminal: "+why+".", nil)
 		return
 	}
-	switch a.Action {
+	d.takeItemText(s, it, a.Action, a.QI, text)
+}
+
+// takeItemText answers an item with the owner's own words.
+func (d *Daemon) takeItemText(s *session, it *item, action string, qi int, text string) {
+	switch action {
 	case "reason":
 		d.decide(s, it, "denied: "+oneLine(text), ipc.Decision{Behavior: ipc.Deny, Message: text})
 	case "change":
@@ -529,9 +534,9 @@ func (d *Daemon) takeText(m *telegram.Message, text string) {
 	case "other":
 		qs := parseAsk(it.Detail).Questions
 		picks := picksFor(it, len(qs))
-		p := &picks[a.QI]
+		p := &picks[qi]
 		p.Other = oneLine(text)
-		if !qs[a.QI].MultiSelect {
+		if !qs[qi].MultiSelect {
 			p.Options = nil
 		}
 		if immediate(it) {
@@ -590,7 +595,7 @@ func (d *Daemon) answer(s *session, it *item, what string, f func(*drive.Driver)
 		d.editViews(it, fmt.Sprintf("📤 %s · %s · sent from Telegram (%s). Waiting for Claude Code.", it.Num, s.label(), what))
 	})
 	if !ok {
-		d.reply("Keys are being pressed in "+s.ref()+" already; try again in a moment.", nil)
+		d.say(s, "Keys are being pressed in "+s.ref()+" already; try again in a moment.")
 		return
 	}
 	it.sending, it.AnsweredBy, it.Blocked = true, "telegram", ""
@@ -693,7 +698,7 @@ func (d *Daemon) cmdDismiss(args []string) {
 	}
 	n := d.dismissAll(s)
 	if n == 0 {
-		d.reply("Nothing pending for "+s.ref()+".", nil)
+		d.say(s, "Nothing pending for "+s.ref()+".")
 		return
 	}
 	d.reply(fmt.Sprintf("✖ Dismissed %s for %s.", plural(n, "item"), s.ref()), nil)
@@ -721,12 +726,17 @@ func (d *Daemon) sendText(text string) {
 		d.reply("Pick a session first: /list, then tap one.", nil)
 		return
 	}
+	d.tell(s, text)
+}
+
+// tell sends text to s, with the files that wait for it.
+func (d *Daemon) tell(s *session, text string) {
 	if ok, why := d.canType(s); !ok {
 		if s.Pane == "" && s.Mailbox != "" {
 			d.mailbox(s, d.withFiles(s, text))
 			return
 		}
-		d.reply("Can't type into "+s.ref()+": "+why+".", nil)
+		d.say(s, "Can't type into "+s.ref()+": "+why+".")
 		return
 	}
 	d.typeInto(s, d.withFiles(s, text), false)
@@ -757,20 +767,20 @@ func (d *Daemon) typeInto(s *session, text string, interrupt bool) {
 		if err != nil {
 			d.noteProblem("tmux: " + err.Error())
 			d.record("refused", ref, action+": "+whyNot(err))
-			d.reply("Didn't type into "+ref+": "+whyNot(err)+".", nil)
+			d.say(s, "Didn't type into "+ref+": "+whyNot(err)+".")
 			return
 		}
 		switch {
 		case text == "":
-			d.reply("⏹ Esc pressed in "+ref+".", nil)
+			d.say(s, "⏹ Esc pressed in "+ref+".")
 		case interrupt:
-			d.reply("⏹ Esc, then ⌨️ typed into "+ref+".", nil)
+			d.say(s, "⏹ Esc, then ⌨️ typed into "+ref+".")
 		default:
-			d.reply("⌨️ Typed into "+ref+".", nil)
+			d.say(s, "⌨️ Typed into "+ref+".")
 		}
 	})
 	if !ok {
-		d.reply("Keys are being pressed in "+ref+" already; try again in a moment.", nil)
+		d.say(s, "Keys are being pressed in "+ref+" already; try again in a moment.")
 		return
 	}
 	if text != "" {
@@ -789,10 +799,10 @@ func (d *Daemon) mailbox(s *session, text string) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if err != nil {
-			d.reply("Couldn't reach "+ref+"'s mailbox: "+err.Error(), nil)
+			d.say(s, "Couldn't reach "+ref+"'s mailbox: "+err.Error())
 			return
 		}
-		d.reply("📨 Sent to "+ref+" through the mailbox. It arrives as a message from another session, without your authority.", nil)
+		d.say(s, "📨 Sent to "+ref+" through the mailbox. It arrives as a message from another session, without your authority.")
 	}()
 }
 

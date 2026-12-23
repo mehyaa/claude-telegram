@@ -186,7 +186,7 @@ func (d *Daemon) sendCard(s *session, c *card) {
 	d.send(func(ctx context.Context) {
 		d.mu.Lock()
 		v := d.cardView(s, c)
-		tag, src, moved := s.tag(), d.cardSources(s, c), c.moved
+		tag, sid, src, moved := s.tag(), s.ID, d.cardSources(s, c), c.moved
 		d.mu.Unlock()
 		if moved {
 			return
@@ -197,14 +197,14 @@ func (d *Daemon) sendCard(s *session, c *card) {
 			d.cfg.Log.Warn("sending questions", "session", s.Num, "err", err)
 			return
 		}
-		d.recordMessage(audit.MessageEntry{
-			Op: "send", MsgID: m.MessageID, Kind: "ping", Session: tag, Mode: "HTML",
-			Text: v.text, Buttons: buttonLabels(v.kb), Sources: src,
-		})
 		d.mu.Lock()
 		c.Msg, c.shown = m.MessageID, v.key()
 		d.save()
 		d.mu.Unlock()
+		d.recordMessage(audit.MessageEntry{
+			Op: "send", MsgID: m.MessageID, Kind: "ping", Session: tag, SID: sid, Mode: "HTML",
+			Text: v.text, Buttons: buttonLabels(v.kb), Sources: src,
+		})
 	})
 }
 
@@ -321,7 +321,7 @@ func (d *Daemon) editCard(s *session, c *card) {
 		d.mu.Lock()
 		c.queued = false
 		v, msg, shown := d.cardView(s, c), c.Msg, c.shown
-		tag, src := s.tag(), d.cardSources(s, c)
+		tag, sid, src := s.tag(), s.ID, d.cardSources(s, c)
 		d.mu.Unlock()
 		if msg == 0 || chat == 0 || v.key() == shown {
 			return
@@ -337,7 +337,7 @@ func (d *Daemon) editCard(s *session, c *card) {
 			return
 		}
 		d.recordMessage(audit.MessageEntry{
-			Op: "edit", MsgID: msg, Kind: "ping", Session: tag, Mode: "HTML",
+			Op: "edit", MsgID: msg, Kind: "ping", Session: tag, SID: sid, Mode: "HTML",
 			Text: v.text, Buttons: buttonLabels(v.kb), Sources: src,
 		})
 		d.mu.Lock()

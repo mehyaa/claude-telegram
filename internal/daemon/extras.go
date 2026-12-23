@@ -42,10 +42,17 @@ func (d *Daemon) tmuxOn(socket string, args ...string) ([]byte, error) {
 	return d.tmux(args...)
 }
 
-// takeFile saves a photo or document into the selected session (Q75).
+// takeFile saves a photo or document into the selected session (Q75), or the
+// one the message replies to.
 // Called with d.mu held. The download itself does not hold the lock.
-func (d *Daemon) takeFile(m *telegram.Message) {
+func (d *Daemon) takeFile(m *telegram.Message, to *target) {
 	s := d.byID(d.st.Selected)
+	if to != nil {
+		if s = to.s; to.why != "" {
+			d.reply(to.why, nil)
+			return
+		}
+	}
 	if s == nil {
 		d.reply("Pick a session first: /list, then tap one.", nil)
 		return
@@ -92,12 +99,17 @@ func (d *Daemon) takeFile(m *telegram.Message) {
 		}
 		excludeUploads(cwd)
 		if caption != "" {
-			d.deliver(s, caption+"\n[attached: "+rel+"]")
+			text := caption + "\n[attached: " + rel + "]"
+			if to := d.repliedTo(m); to != nil {
+				d.takeReply(to, text) // it may answer a question
+				return
+			}
+			d.deliver(s, text)
 			return
 		}
 		s.Files = append(s.Files, rel)
 		d.save()
-		d.reply("📎 Saved "+rel+". It goes with the next message to "+s.ref()+".", nil)
+		d.say(s, "📎 Saved "+rel+". It goes with the next message to "+s.ref()+".")
 	})
 }
 
@@ -209,7 +221,7 @@ func (d *Daemon) deliver(s *session, text string) {
 			d.mailbox(s, text)
 			return
 		}
-		d.reply("Can't type into "+s.ref()+": "+why+".", nil)
+		d.say(s, "Can't type into "+s.ref()+": "+why+".")
 		return
 	}
 	d.typeInto(s, text, false)

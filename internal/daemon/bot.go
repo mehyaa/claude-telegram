@@ -43,7 +43,7 @@ type helpTopic struct{ id, title, text string }
 var helpTopics = []helpTopic{
 	{"start", "🏠 Start", `ctg: your Claude Code sessions, from Telegram.
 
-/list shows the sessions. Tap one to select it: plain text you send then goes to that session, typed into its prompt. It is typed only when the prompt is empty and no dialog is open. A session that isn't in tmux gets it through the mailbox, without your authority.
+/list shows the sessions. Tap one to select it: plain text you send then goes to that session, typed into its prompt. It is typed only when the prompt is empty and no dialog is open. A session that isn't in tmux gets it through the mailbox, without your authority. A reply to one of the bot's messages goes to the session that message is from instead, and a reply to a question answers it. The selected session stays selected.
 /new [name] [folder] [-- prompt] starts a session. The name is required. MyApp becomes my-app. The folder stays under your home directory: an exact path starts, a partial path like proj/claude-tel searches, and a missing folder needs a tap on Create. 🆕 New asks for the name, then the folder. In a folder Claude Code does not trust yet, the bot asks whether to trust it. With more than one Claude account it also asks which one, the last used first; /settings names them.
 /resume [text] lists past sessions, newest first, 10 a page. Text filters the title, branch, and folder. A session that is already running is selected. Its folder can be anywhere it can still be read. It runs with the account it last ran with. ⏪ Resume opens the list.
 /end [n] asks first. It says when a turn or background work is running, types /exit, and closes a claude-* tmux session that has no other windows. Otherwise it closes only the pane. A read-only session is removed from the list.
@@ -114,8 +114,9 @@ func (d *Daemon) onMessage(m *telegram.Message) {
 		d.cfg.Log.Info("ignoring a message sent while the bot was down", "age", age.Round(time.Second))
 		return
 	}
+	to := d.repliedTo(m)
 	if m.Document != nil || len(m.Photo) > 0 {
-		d.takeFile(m)
+		d.takeFile(m, to)
 		return
 	}
 	text := strings.TrimSpace(m.Text)
@@ -134,6 +135,11 @@ func (d *Daemon) onMessage(m *telegram.Message) {
 		return
 	}
 	if !strings.HasPrefix(text, "/") {
+		// The text asked for may itself be a reply, to the question asking.
+		if a := d.st.Await; to != nil && (a == nil || to.s != nil && to.s.ID != a.Session) {
+			d.takeReply(to, m.Text)
+			return
+		}
 		if d.st.Await != nil {
 			d.takeText(m, m.Text)
 		} else {
@@ -1038,32 +1044,15 @@ func (d *Daemon) reply(text string, kb *telegram.InlineKeyboardMarkup) {
 }
 
 func (d *Daemon) sendTo(chat int64, text string, kb *telegram.InlineKeyboardMarkup) {
-	if chat == 0 {
-		return
-	}
-	btns := buttonLabels(kb)
-	d.send(func(ctx context.Context) {
-		m, err := d.tg.SendMessage(ctx, chat, text, kb)
-		if err != nil {
-			d.noteProblem("telegram: " + err.Error())
-			d.cfg.Log.Warn("sending a message", "err", err)
-			return
-		}
-		d.recordMessage(audit.MessageEntry{
-			Op:      "send",
-			MsgID:   m.MessageID,
-			Kind:    "message",
-			Text:    text,
-			Buttons: btns,
-		})
-	})
+	d.sendAbout(chat, view{text, kb}, "", d.originOf(kb))
 }
 
-func (d *Daemon) sendView(v view) { d.reply(v.text, v.kb) }
+// say sends text about s, so a reply to it goes to s.
+func (d *Daemon) say(s *session, text string) {
+	d.sendAbout(d.chatID, view{text, nil}, "", origin{Session: s.ID})
+}
 
-// sendMode sends a view with a parse mode, such as "HTML".
-func (d *Daemon) sendMode(v view, mode string) {
-	chat := d.chatID
+func (d *Daemon) sendAbout(chat int64, v view, mode string, from origin) {
 	if chat == 0 {
 		return
 	}
@@ -1079,11 +1068,20 @@ func (d *Daemon) sendMode(v view, mode string) {
 			Op:      "send",
 			MsgID:   m.MessageID,
 			Kind:    "message",
+			SID:     from.Session,
+			Item:    from.Item,
 			Mode:    mode,
 			Text:    v.text,
 			Buttons: btns,
 		})
 	})
+}
+
+func (d *Daemon) sendView(v view) { d.reply(v.text, v.kb) }
+
+// sendMode sends a view with a parse mode, such as "HTML".
+func (d *Daemon) sendMode(v view, mode string) {
+	d.sendAbout(d.chatID, v, mode, d.originOf(v.kb))
 }
 
 // notify sends one line with a button to the pending items in scope.
@@ -1098,7 +1096,7 @@ func (d *Daemon) editMode(msg int64, v view, mode string) {
 	if chat == 0 {
 		return
 	}
-	btns := buttonLabels(v.kb)
+	btns, from := buttonLabels(v.kb), d.originOf(v.kb)
 	d.send(func(ctx context.Context) {
 		if err := d.tg.EditMessageTextMode(ctx, chat, msg, v.text, mode, v.kb); err != nil {
 			d.noteProblem("telegram: " + err.Error())
@@ -1109,6 +1107,8 @@ func (d *Daemon) editMode(msg int64, v view, mode string) {
 			Op:      "edit",
 			MsgID:   msg,
 			Kind:    "edit",
+			SID:     from.Session,
+			Item:    from.Item,
 			Mode:    mode,
 			Text:    v.text,
 			Buttons: btns,
