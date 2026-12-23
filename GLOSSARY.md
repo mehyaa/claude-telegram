@@ -20,6 +20,10 @@ _Avoid_: Socket, bridge note
 The person who can approve and instruct a session, at its terminal or from the paired chat.
 _Avoid_: User, admin
 
+**Config folder**:
+A folder where Claude Code keeps one account's settings, sign-in, and history: `~/.claude`, or the one `CLAUDE_CONFIG_DIR` names. An owner can have several, and they can share parts through symlinks.
+_Avoid_: Profile, workspace
+
 **Paired chat**:
 The single Telegram chat the bridge accepts.
 _Avoid_: Allowlist, login

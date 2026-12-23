@@ -5,7 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"time"
+
+	"github.com/mehyaa/claude-telegram/internal/accounts"
 )
 
 func (r *runner) undoShell() error {
@@ -38,38 +39,45 @@ func (r *runner) undoShell() error {
 
 func (r *runner) undoMCP() error {
 	r.step("Remove the ctg MCP server")
-	if _, err := exec.LookPath("claude"); err == nil && exec.Command("claude", "mcp", "get", "ctg").Run() == nil {
-		if out, err := exec.Command("claude", "mcp", "remove", "--scope", "user", "ctg").CombinedOutput(); err != nil {
-			return fmt.Errorf("claude mcp remove: %v\n%s", err, out)
-		}
-		r.info("removed")
+	if err := need("claude"); err != nil {
+		r.info("claude isn't installed")
 		return nil
 	}
-	r.info("not there")
-	return nil
+	return r.eachConfig(func(folder accounts.Folder, claude func(...string) *exec.Cmd) error {
+		if claude("mcp", "get", "ctg").Run() != nil {
+			r.info("not in " + folder.Path)
+			return nil
+		}
+		if out, err := claude("mcp", "remove", "--scope", "user", "ctg").CombinedOutput(); err != nil {
+			return fmt.Errorf("claude mcp remove: %v\n%s", err, out)
+		}
+		r.info("removed from " + folder.Path)
+		return nil
+	})
 }
 
 func (r *runner) undoHooks() error {
-	r.step("Remove ctg's hooks from " + r.p.Settings)
-	b, err := os.ReadFile(r.p.Settings)
-	if err != nil {
-		r.info("no settings file")
-		return nil
+	r.step("Remove ctg's hooks from Claude Code's settings")
+	files, _ := r.settingsFiles()
+	for _, path := range files {
+		b, err := os.ReadFile(path)
+		if err != nil || !HooksPresent(b) {
+			r.info("not in " + path)
+			continue
+		}
+		stripped, err := removeHooks(b)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		mode := fileMode(path)
+		if err := r.backup(path, mode); err != nil {
+			return err
+		}
+		if err := writeAtomic(path, stripped, mode); err != nil {
+			return err
+		}
+		r.info("removed from " + path)
 	}
-	backup := r.p.Settings + ".ctg-backup-" + time.Now().Format("20060102-150405")
-	mode := fileMode(r.p.Settings)
-	if err := copyFile(r.p.Settings, backup, mode); err != nil {
-		return err
-	}
-	r.info("backup: " + backup)
-	stripped, err := removeHooks(b)
-	if err != nil {
-		return fmt.Errorf("%s: %w", r.p.Settings, err)
-	}
-	if err := writeAtomic(r.p.Settings, stripped, mode); err != nil {
-		return err
-	}
-	r.info("removed")
 	return nil
 }
 

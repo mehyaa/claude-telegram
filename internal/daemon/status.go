@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mehyaa/claude-telegram/internal/install"
+	"github.com/mehyaa/claude-telegram/internal/launch"
 	"github.com/mehyaa/claude-telegram/internal/telegram"
 	"github.com/mehyaa/claude-telegram/internal/update"
 )
@@ -102,10 +104,22 @@ func (d *Daemon) statusView(tag string, checked bool, relErr error) view {
 
 func (d *Daemon) installLines() string {
 	home := d.home()
-	hooks, service, shell := install.StepState(filepath.Join(d.cfg.Paths.StateDir, "installed.json"))
+	installed := filepath.Join(d.cfg.Paths.StateDir, "installed.json")
+	service, shell := install.StepState(installed)
 	var b strings.Builder
-	fmt.Fprintf(&b, "hooks: %s\n", piece(hooks, hooksPresent(filepath.Join(home, ".claude", "settings.json"))))
-	fmt.Fprintf(&b, "mcp: %s\n", mcpState(home))
+	for _, f := range install.Folders(home, installed) {
+		settings, _ := os.ReadFile(f.Settings())
+		var config struct {
+			MCP map[string]json.RawMessage `json:"mcpServers"`
+		}
+		raw, _ := os.ReadFile(f.Config())
+		json.Unmarshal(raw, &config)
+		mcp := "not installed"
+		if config.MCP["ctg"] != nil {
+			mcp = "installed"
+		}
+		fmt.Fprintf(&b, "%s: hooks %s, mcp %s\n", launch.Short(home, f.Path), install.HooksState(settings), mcp)
+	}
 	fmt.Fprintf(&b, "service: %s\n", piece(service, fileExists(filepath.Join(home, ".config", "systemd", "user", "ctg.service"))))
 	shellFile := filepath.Join(home, ".local", "share", "claude-telegram", "claude-tmux.bash")
 	sourced := fileHas(filepath.Join(home, ".bashrc"), "claude-tmux.bash")
@@ -126,25 +140,9 @@ func piece(hash string, present bool) string {
 	}
 }
 
-func mcpState(home string) string {
-	b, err := os.ReadFile(filepath.Join(home, ".claude.json"))
-	if err != nil {
-		return "not installed"
-	}
-	if strings.Contains(string(b), `"ctg"`) {
-		return "installed"
-	}
-	return "not installed"
-}
-
 func fileExists(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && !st.IsDir()
-}
-
-func hooksPresent(path string) bool {
-	b, err := os.ReadFile(path)
-	return err == nil && install.HooksPresent(b)
 }
 
 func fileHas(path, needle string) bool {

@@ -1,84 +1,52 @@
 package daemon
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
+	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/mehyaa/claude-telegram/contrib"
 	"github.com/mehyaa/claude-telegram/internal/config"
 )
 
-// The installer writes a quoted binary path. On disk the quote is escaped,
-// so the settings text contains ctg\" hook rather than ctg hook.
-func TestInstallLinesQuotedHook(t *testing.T) {
-	settings, err := json.Marshal(map[string]any{
-		"hooks": map[string]any{
-			"PermissionRequest": []any{
-				map[string]any{
-					"matcher": "*",
-					"hooks": []any{
-						map[string]any{
-							"type":    "command",
-							"command": `"/home/user/.local/bin/ctg" hook PermissionRequest`,
-						},
-					},
-				},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := installLinesFor(t, settings, true)
-	if !strings.Contains(got, "hooks: current\n") {
-		t.Fatalf("install lines:\n%s", got)
-	}
-}
-
-func TestInstallLinesUnquotedHook(t *testing.T) {
-	settings := []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/old/path/ctg hook Stop"}]}]}}`)
-	got := installLinesFor(t, settings, true)
-	if !strings.Contains(got, "hooks: current\n") {
-		t.Fatalf("install lines:\n%s", got)
-	}
-}
-
-func TestInstallLinesNoHooks(t *testing.T) {
-	got := installLinesFor(t, []byte("{}\n"), true)
-	if !strings.Contains(got, "hooks: not installed\n") {
-		t.Fatalf("install lines:\n%s", got)
-	}
-}
-
-func installLinesFor(t *testing.T, settings []byte, recordHash bool) string {
-	t.Helper()
+// Each config folder has its own line, which says what it is missing. The
+// installer writes the path of the binary, so that may differ.
+func TestInstallLines(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
-	state := filepath.Join(dir, "state")
-	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(state, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), settings, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if recordHash {
-		sum := sha256.Sum256(contrib.Hooks)
-		rec := "{\"hooks\":\"" + hex.EncodeToString(sum[:]) + "\"}\n"
-		if err := os.WriteFile(filepath.Join(state, "installed.json"), []byte(rec), 0o644); err != nil {
+	write := func(name string, b []byte) {
+		t.Helper()
+		p := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	d := &Daemon{cfg: Config{
-		Home:  home,
-		Paths: config.Paths{StateDir: state},
-	}}
-	return d.installLines()
+	hooks := bytes.ReplaceAll(contrib.Hooks, []byte("$HOME/.local/bin/ctg"), []byte("/home/user/.local/bin/ctg"))
+	mcp := []byte(`{"mcpServers":{"ctg":{}}}`)
+	write(".claude/settings.json", hooks)
+	write(".claude.json", mcp)
+	write(".claude-a/settings.json", []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/old/path/ctg hook Stop"}]}]}}`))
+	write(".claude-a/.claude.json", mcp)
+	write(".claude-b/.claude.json", []byte(`{"mcpServers":{"other":{}},"projects":{"ctg":{}}}`))
+	write(".claude-shared/settings.json", hooks)
+	write("own/settings.json", hooks)
+	state := filepath.Join(dir, "state")
+	os.MkdirAll(state, 0o755)
+	os.WriteFile(filepath.Join(state, "installed.json"), []byte(`{"folders":["`+home+`/own"]}`), 0o644)
+
+	d := &Daemon{cfg: Config{Home: home, Paths: config.Paths{StateDir: state}}}
+	want := `~/.claude: hooks current, mcp installed
+~/.claude-a: hooks out of date, mcp installed
+~/.claude-b: hooks not installed, mcp not installed
+~/own: hooks current, mcp not installed
+service: not installed
+shell: not installed
+`
+	if got := d.installLines(); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
 }

@@ -20,6 +20,7 @@ With no steps, runs them all in order, asking before each. Steps:
   service  run the daemon as a systemd user service
   hooks    add ctg's hooks to Claude Code's user settings (with a backup)
   mcp      add the post_question MCP server to Claude Code
+           (both cover every config folder: ~/.claude, ~/.claude-*, CLAUDE_CONFIG_DIR)
   shell    make interactive claude start in tmux (~/.bashrc)
 
 Every step can be run again; ctg uninstall undoes them.

@@ -40,6 +40,36 @@ func TestSandbox(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(otherSettings), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Two more accounts share their settings through a symlink.
+	shared := filepath.Join(home, ".claude-shared", "settings.json")
+	var links []string
+	if err := os.MkdirAll(filepath.Dir(shared), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shared, []byte(`{"model":"opus"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".claude-a", ".claude-b"} {
+		d := filepath.Join(home, name)
+		links = append(links, filepath.Join(d, "settings.json"))
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, ".claude.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(shared, filepath.Join(d, "settings.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linked := func() {
+		t.Helper()
+		for _, l := range links {
+			if to, err := os.Readlink(l); err != nil || to != shared {
+				t.Fatalf("%s no longer links to the shared settings: %q %v", l, to, err)
+			}
+		}
+	}
 	envFile := filepath.Join(root, "env")
 	if err := os.WriteFile(envFile, []byte(
 		"TELEGRAM_BOT_NAME=test_bot   # a comment\n"+
@@ -144,8 +174,17 @@ func TestSandbox(t *testing.T) {
 	if !bytes.Contains(logged, []byte("systemctl --user restart ctg")) {
 		t.Fatalf("service not started:\n%s", logged)
 	}
-	if !bytes.Contains(logged, []byte("claude mcp add --scope user ctg -- "+bin+" mcp")) {
-		t.Fatalf("mcp add:\n%s", logged)
+	for _, dir := range []string{"", home + "/.claude-a", home + "/.claude-b"} {
+		if !bytes.Contains(logged, []byte("["+dir+"] claude mcp add --scope user ctg -- "+bin+" mcp\n")) {
+			t.Fatalf("mcp add in %q:\n%s", dir, logged)
+		}
+	}
+	linked()
+	if b, _ := os.ReadFile(shared); HooksState(b) != "current" || !bytes.Contains(b, []byte(`"model": "opus"`)) {
+		t.Fatalf("shared settings: %s", b)
+	}
+	if n := strings.Count(out, shared+", used by "); n != 1 {
+		t.Fatalf("shared settings written %d times:\n%s", n, out)
 	}
 	bashrc, _ := os.ReadFile(filepath.Join(home, ".bashrc"))
 	wantLine := `source "` + filepath.Join(home, ".local", "share", "claude-telegram", "claude-tmux.bash") + `"  # ctg: claude in tmux`
@@ -257,8 +296,14 @@ func TestSandbox(t *testing.T) {
 		t.Fatalf("hooks after uninstall: %s", hooksJSON)
 	}
 	logged, _ = os.ReadFile(calls)
-	if !bytes.Contains(logged, []byte("claude mcp remove --scope user ctg")) {
-		t.Fatalf("mcp remove:\n%s", logged)
+	for _, dir := range []string{"", home + "/.claude-a", home + "/.claude-b"} {
+		if !bytes.Contains(logged, []byte("["+dir+"] claude mcp remove --scope user ctg\n")) {
+			t.Fatalf("mcp remove in %q:\n%s", dir, logged)
+		}
+	}
+	linked()
+	if b, _ := os.ReadFile(shared); strings.Join(strings.Fields(string(b)), "") != `{"model":"opus"}` {
+		t.Fatalf("shared settings after uninstall: %s", b)
 	}
 
 	// The release is signed, but its binary isn't the one that was signed.
@@ -354,14 +399,15 @@ func writeFakes(t *testing.T, dir, logPath, mcpFlag string) {
 		}
 	}
 	claude := fmt.Sprintf("#!/usr/bin/env bash\n"+
-		"echo \"claude $*\" >> %q\n"+
+		"echo \"[$CLAUDE_CONFIG_DIR] claude $*\" >> %q\n"+
+		"flag=%q$(basename \"$CLAUDE_CONFIG_DIR\")\n"+
 		"if [[ $1 == mcp && $2 == get ]]; then\n"+
-		"  [[ -f %q ]]\n"+
+		"  [[ -f $flag ]]\n"+
 		"elif [[ $1 == mcp && $2 == add ]]; then\n"+
-		"  touch %q\n"+
+		"  touch $flag\n"+
 		"elif [[ $1 == mcp && $2 == remove ]]; then\n"+
-		"  rm -f %q\n"+
-		"fi\n", logPath, mcpFlag, mcpFlag, mcpFlag)
+		"  rm -f $flag\n"+
+		"fi\n", logPath, mcpFlag)
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(claude), 0o755); err != nil {
 		t.Fatal(err)
 	}

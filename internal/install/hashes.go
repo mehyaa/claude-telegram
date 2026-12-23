@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"slices"
 
 	"github.com/mehyaa/claude-telegram/contrib"
+	"github.com/mehyaa/claude-telegram/internal/accounts"
 )
 
 // recorded is the sha256 of each embedded file as of the last install of
@@ -15,20 +17,17 @@ type recorded struct {
 	Hooks   string `json:"hooks,omitempty"`
 	Service string `json:"service,omitempty"`
 	Shell   string `json:"shell,omitempty"`
+	// Folders are the config folders installed into that Find wouldn't
+	// find by itself.
+	Folders []string `json:"folders,omitempty"`
 }
 
 // StepState says whether a recorded install hash matches the embedded file.
-// It is "current", "stale", or "missing".
-func StepState(installedFile string) (hooks, service, shell string) {
-	b, err := os.ReadFile(installedFile)
-	if err != nil {
-		return "missing", "missing", "missing"
-	}
-	var rec recorded
-	if json.Unmarshal(b, &rec) != nil {
-		return "missing", "missing", "missing"
-	}
-	return oneState(rec.Hooks, sumEmbed(contrib.Hooks)), oneState(rec.Service, sumEmbed(contrib.ServiceUnit)), oneState(rec.Shell, sumEmbed(contrib.ClaudeTmux))
+// It is "current", "stale", or "missing". The hooks are read from the
+// settings instead (HooksState).
+func StepState(installedFile string) (service, shell string) {
+	rec := readInstalled(installedFile)
+	return oneState(rec.Service, sumEmbed(contrib.ServiceUnit)), oneState(rec.Shell, sumEmbed(contrib.ClaudeTmux))
 }
 
 func oneState(got, want string) string {
@@ -47,8 +46,10 @@ func sumEmbed(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-func (r *runner) loadInstalled() recorded {
-	b, err := os.ReadFile(r.p.InstalledFile())
+func (r *runner) loadInstalled() recorded { return readInstalled(r.p.InstalledFile()) }
+
+func readInstalled(path string) recorded {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return recorded{}
 	}
@@ -69,6 +70,13 @@ func (r *runner) remember(which string) error {
 		rec.Service = sumEmbed(contrib.ServiceUnit)
 	case "shell":
 		rec.Shell = sumEmbed(contrib.ClaudeTmux)
+	}
+	rec.Folders = nil
+	known := accounts.Find(r.p.Home)
+	for _, f := range r.p.Folders {
+		if !slices.ContainsFunc(known, func(k accounts.Folder) bool { return k.Path == f.Path }) {
+			rec.Folders = append(rec.Folders, f.Path)
+		}
 	}
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {

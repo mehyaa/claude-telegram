@@ -69,9 +69,16 @@ in [`GLOSSARY.md`](GLOSSARY.md). Decisions that are hard to undo are in
    | `token` | stores the token in `~/.config/claude-telegram/token`, mode 0600, without printing it, and offers to make `.env` 0600 |
    | `pair` | shows a 6-digit code to send to the bot from your Telegram account, waits for it, and checks the paired chat against `TELEGRAM_USER_ID` |
    | `service` | installs and starts the systemd user service `ctg` |
-   | `hooks` | backs up `~/.claude/settings.json` and adds ctg's hooks; other hooks stay |
+   | `hooks` | backs up Claude Code's `settings.json` and adds ctg's hooks; other hooks stay |
    | `mcp` | adds the ctg MCP server (`post_question`, `send_message`) for all projects |
    | `shell` | copies the tmux wrapper to `~/.local/share/claude-telegram/` and sources it from `~/.bashrc` |
+
+   The `hooks` and `mcp` steps cover every Claude Code config folder:
+   `~/.claude`, each `~/.claude-*` that has a `.claude.json`, and
+   `CLAUDE_CONFIG_DIR` when it is set. A settings file that several folders
+   share through a symlink is changed once, and the symlink stays. After
+   adding an account, run `ctg install hooks mcp` again. `/status` names a
+   folder that is missing something.
 
    One step at a time: `ctg install pair`. `--yes` skips the questions.
    Every step can be run again: after `git pull`, `go build -o ctg ./cmd/ctg`
@@ -360,9 +367,9 @@ Copies of outbound messages are kept for 14 days, with secrets masked.
 
 🩺 Status (`/status`) shows how long the daemon has been up, its version, a
 newer release when there is one, the Claude Code versions in use and what
-does not work on them, whether the hooks, the posted-question server, the service, and
-the shell wrapper are installed and current, and the last Telegram or tmux
-error. ⬆️ Update from that view runs `ctg update`. The service restarts, and
+does not work on them, whether the hooks and the MCP server are in each config
+folder, whether the service and the shell wrapper are installed and current,
+and the last Telegram or tmux error. ⬆️ Update from that view runs `ctg update`. The service restarts, and
 the bot then says which version runs.
 
 ### Versions

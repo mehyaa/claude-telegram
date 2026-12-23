@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+
+	"github.com/mehyaa/claude-telegram/contrib"
 )
 
 // ctgHook matches a command that runs `ctg hook`, quoted or not, so an old
@@ -93,6 +95,44 @@ func HooksPresent(settings []byte) bool {
 		}
 	}
 	return false
+}
+
+// HooksState compares the ctg hooks in a settings file with the ones this
+// ctg would install: "current", "out of date" or "not installed".
+func HooksState(settings []byte) string {
+	if !HooksPresent(settings) {
+		return "not installed"
+	}
+	if a, b := ctgEntries(settings), ctgEntries(contrib.Hooks); a == b {
+		return "current"
+	}
+	return "out of date"
+}
+
+// ctgEntries is the ctg hooks of a settings file, whatever path they run.
+func ctgEntries(settings []byte) string {
+	cur, _ := decodeObject(settings)
+	hooks, _ := cur["hooks"].(map[string]any)
+	ours := map[string][]any{}
+	for ev, v := range hooks {
+		entries, _ := v.([]any)
+		for _, e := range entries {
+			if !isCTGEntry(e) {
+				continue
+			}
+			for _, h := range e.(map[string]any)["hooks"].([]any) {
+				if hm, _ := h.(map[string]any); hm != nil {
+					cmd, _ := hm["command"].(string)
+					if at := ctgHook.FindStringIndex(cmd); at != nil {
+						hm["command"] = "ctg hook " + cmd[at[1]:]
+					}
+				}
+			}
+			ours[ev] = append(ours[ev], e)
+		}
+	}
+	b, _ := json.Marshal(ours) // map keys come out sorted
+	return string(b)
 }
 
 func isCTGEntry(e any) bool {
