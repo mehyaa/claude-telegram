@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	tasksPage = 5        // tasks on one page of 🧵 Background
-	tailLines = 5        // lines of output shown for each
-	tailBytes = 64 << 10 // how much of the end of an output file is read
+	tasksPage = 5         // tasks on one page of 🧵 Background
+	tailLines = 5         // lines of output shown for each
+	tailBytes = 256 << 10 // how much of the end of an output file is read
 	tailWidth = 160
 )
 
@@ -43,6 +43,14 @@ func (s *session) taskOutput(t bgTask) string {
 	folder := filepath.Base(filepath.Dir(s.Transcript))
 	id := strings.TrimSuffix(filepath.Base(s.Transcript), ".jsonl")
 	return filepath.Join(os.TempDir(), fmt.Sprintf("claude-%d", os.Getuid()), folder, id, "tasks", t.ID+".output")
+}
+
+// agentTranscript is where a subagent's transcript is, beside the session's.
+func (s *session) agentTranscript(t bgTask) string {
+	if t.Kind != "agent" || !plainID(t.ID) || s.Transcript == "" {
+		return ""
+	}
+	return filepath.Join(strings.TrimSuffix(s.Transcript, ".jsonl"), "subagents", "agent-"+t.ID+".jsonl")
 }
 
 func plainID(id string) bool {
@@ -117,15 +125,17 @@ func (d *Daemon) openTasks(s *session, page int, msg int64) {
 	page = max(0, min(page, (len(s.Tasks)-1)/tasksPage))
 	from := page * tasksPage
 	shown := append([]bgTask(nil), s.Tasks[min(from, len(s.Tasks)):min(from+tasksPage, len(s.Tasks))]...)
-	paths := make([]string, len(shown))
+	paths := make([][2]string, len(shown))
 	for i, t := range shown {
-		paths[i] = s.taskOutput(t)
+		paths[i] = [2]string{s.taskOutput(t), s.agentTranscript(t)}
 	}
 	id := s.ID
 	go func() {
 		outs := make([]string, len(shown))
 		for i, p := range paths {
-			outs[i] = lastOutput(p)
+			if outs[i] = lastOutput(p[0]); outs[i] == "" {
+				outs[i] = lastOutput(p[1])
+			}
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
