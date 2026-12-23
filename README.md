@@ -70,7 +70,7 @@ in [`GLOSSARY.md`](GLOSSARY.md). Decisions that are hard to undo are in
    | `pair` | shows a 6-digit code to send to the bot from your Telegram account, waits for it, and checks the paired chat against `TELEGRAM_USER_ID` |
    | `service` | installs and starts the systemd user service `ctg` |
    | `hooks` | backs up Claude Code's `settings.json` and adds ctg's hooks; other hooks stay |
-   | `mcp` | adds the ctg MCP server (`post_question`, `send_message`) for all projects |
+   | `mcp` | adds the ctg MCP server (`post_question`, `send_message`, `send_file`) for all projects |
    | `shell` | copies the tmux wrapper to `~/.local/share/claude-telegram/` and sources it from `~/.bashrc` |
 
    The `hooks` and `mcp` steps cover every Claude Code config folder:
@@ -109,8 +109,9 @@ snake_case are converted (`MyApp` → `my-app`); a quoted prompt such as
 | `ctg daemon` | run the Telegram bot (the systemd user service runs this) |
 | `ctg pair` | print a new pairing code; the running daemon accepts it for 15 minutes |
 | `ctg send [--session N] [text]` | send a Markdown message to the paired chat (stdin if no text / lone `-`) |
+| `ctg send [--session N] --file <path> [caption]` | send a file to the paired chat |
 | `ctg hook <event>` | called by Claude Code's hooks; reads the hook input on stdin |
-| `ctg mcp` | the MCP server (`post_question`, `send_message`), run by Claude Code |
+| `ctg mcp` | the MCP server (`post_question`, `send_message`, `send_file`), run by Claude Code |
 | `ctg install [--yes] [step…]` | install, asking before each step |
 | `ctg uninstall [--yes] [step…]` | undo the install, last first |
 | `ctg update` | download the latest signed release for this CPU, check `SHA256SUMS` and its ed25519 signature, replace `~/.local/bin/ctg`, re-run hooks/service/shell if those embedded files changed, restart the service |
@@ -334,6 +335,11 @@ A photo or a document is saved under the selected or replied-to session's
 with the saved path attached. With no caption the file waits for the next
 message, and the header shows it waiting. A read-only session receives the
 file through the mailbox.
+
+A session can send you files too, with the `send_file` tool: ask it for a
+screenshot or a report. PNG and JPEG images show in the chat, and everything
+else arrives as a document, up to 50 MB. A file that holds ctg's bot token or the
+release key is refused, whatever its name. Each one is in the audit log.
 
 🛑 End (`/end`) asks first, and says when a turn or background work is
 running. It types `/exit`, with Esc first when the session is busy, waits

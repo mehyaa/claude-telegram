@@ -28,6 +28,7 @@ const (
 	OpPair     = "pair"           // start pairing; the response has Code
 	OpBlocked  = "blocked"        // auto mode refused an action; Item says which, Note why
 	OpSend     = "send"           // push Markdown to the paired chat; Text is set
+	OpSendFile = "send.file"      // send the file at Path to the paired chat; Text is its caption
 )
 
 // Session states for OpUpdate.
@@ -63,7 +64,8 @@ type Request struct {
 	Key        string    `json:"key,omitempty"`
 	Note       string    `json:"note,omitempty"`
 	Text       string    `json:"text,omitempty"`        // OpSend: Markdown body
-	SessionNum int       `json:"session_num,omitempty"` // OpSend: optional session number
+	Path       string    `json:"path,omitempty"`        // OpSendFile: absolute
+	SessionNum int       `json:"session_num,omitempty"` // OpSend, OpSendFile: optional session number
 }
 
 // Failure is why a turn ended without a reply.
@@ -129,6 +131,7 @@ type Response struct {
 	Item   string `json:"item,omitempty"`   // OpItemAdd: the item's number, e.g. "2.1"
 	Code   string `json:"code,omitempty"`   // OpPair: the pairing code
 	Tag    string `json:"tag,omitempty"`    // OpSend: session tag when one was attached
+	As     string `json:"as,omitempty"`     // OpSendFile: "photo" or "document"
 
 	Decision *Decision `json:"decision,omitempty"` // OpAsk: the owner's answer; nil when the dialog closed another way
 }

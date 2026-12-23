@@ -501,11 +501,17 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 	// git runs before taking the lock, so a slow repository delays only the
 	// hook that asked.
 	var branch string
+	var file []byte
 	switch {
 	case req.Op == ipc.OpRegister && req.Session != nil && validCwd(req.Session.Cwd):
 		branch = d.cfg.Branch(req.Session.Cwd)
 	case req.Op == ipc.OpUpdate && validCwd(req.Cwd):
 		branch = d.cfg.Branch(req.Cwd)
+	case req.Op == ipc.OpSendFile:
+		var err error
+		if file, err = readToSend(req.Path); err != nil {
+			return ipc.Response{Error: err.Error()}
+		}
 	}
 
 	d.mu.Lock()
@@ -619,7 +625,7 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		}
 		resp.Code = d.startPairing()
 		d.cfg.Log.Info("pairing started from ctg pair")
-	case ipc.OpSend:
+	case ipc.OpSend, ipc.OpSendFile:
 		if replay {
 			return fail("send isn't replayed")
 		}
@@ -627,7 +633,7 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 			return fail("not paired")
 		}
 		text := strings.TrimSpace(req.Text)
-		if text == "" {
+		if text == "" && req.Op == ipc.OpSend {
 			return fail("send needs text")
 		}
 		var s *session
@@ -640,7 +646,15 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		case req.PID != 0:
 			s = d.byPID(req.PID) // may be nil → bare body
 		}
-		d.sendOutbound(text, s)
+		if req.Op == ipc.OpSendFile {
+			as, err := d.sendFile(s, req.Path, file, text)
+			if err != nil {
+				return fail("%v", err)
+			}
+			resp.As = as
+		} else {
+			d.sendOutbound(text, s)
+		}
 		if s != nil {
 			resp.Tag = s.tag()
 		}

@@ -19,29 +19,33 @@ func TestServe(t *testing.T) {
 		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"send_message","arguments":{"text":" "}}}`,
 		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"send_message","arguments":{"text":"fail"}}}`,
 		`{"jsonrpc":"2.0","id":8,"method":"nope"}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"send_file","arguments":{"path":"shot.png","caption":"look"}}}`,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"send_file","arguments":{"path":" "}}}`,
 	}, "\n") + "\n"
 	var got Question
 	var sent string
 	var out strings.Builder
 	err := Serve(context.Background(), strings.NewReader(in), &out, "test",
-		func(_ context.Context, q Question) (string, error) {
+		Tools{Post: func(_ context.Context, q Question) (string, error) {
 			got = q
 			return "Posted as 2.3.", nil
 		},
-		func(_ context.Context, text string) (string, error) {
-			if text == "fail" {
-				return "", errors.New("not sent: not paired")
-			}
-			sent = text
-			return "sent · #1 myapp", nil
-		},
+			Send: func(_ context.Context, text string) (string, error) {
+				if text == "fail" {
+					return "", errors.New("not sent: not paired")
+				}
+				sent = text
+				return "sent · #1 myapp", nil
+			}, File: func(_ context.Context, f File) (string, error) {
+				return "Sent " + f.Path + ": " + f.Caption, nil
+			}},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 8 {
-		t.Fatalf("%d replies (a notification gets none), want 8:\n%s", len(lines), out.String())
+	if len(lines) != 10 {
+		t.Fatalf("%d replies (a notification gets none), want 10:\n%s", len(lines), out.String())
 	}
 	var replies []map[string]any
 	for _, l := range lines {
@@ -56,7 +60,7 @@ func TestServe(t *testing.T) {
 		t.Fatalf("initialize: %v", init)
 	}
 	tools := replies[1]["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 2 {
+	if len(tools) != 3 {
 		t.Fatalf("tools: %v", tools)
 	}
 	names := map[string]bool{}

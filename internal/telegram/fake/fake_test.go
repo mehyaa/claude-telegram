@@ -167,7 +167,7 @@ func TestFileDownload(t *testing.T) {
 func TestSendDocument(t *testing.T) {
 	fake := New(t)
 	c := telegram.New(fake.URL, Token)
-	if err := c.SendDocument(context.Background(), 42, "n.bin", []byte("abc"), "see"); err != nil {
+	if _, err := c.SendDocument(context.Background(), 42, "n.bin", []byte("abc"), "see"); err != nil {
 		t.Fatal(err)
 	}
 	got := fake.Next(t)
