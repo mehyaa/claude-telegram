@@ -59,3 +59,42 @@ func TestDialogIsNoPrompt(t *testing.T) {
 		t.Fatalf("only %d dialogs in testdata", n)
 	}
 }
+
+func TestTrust(t *testing.T) {
+	for name, want := range map[string]*Trust{
+		"trust-folder":     {Folder: "/home/user/work/narrow"},
+		"trust-repository": {Folder: "/home/user/work/repo"},
+		"trust-wrapped":    {Folder: "/home/user/work/very-long-folder-name-very-long-folder-name-very-long-folder-name-very-long-folder-name-/sub"},
+		"mcp-server":       nil,
+		"permission":       nil,
+		"question":         nil,
+		"mode-manual":      nil,
+	} {
+		b, err := os.ReadFile("testdata/2.1.356/" + name + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := Parse(string(b))
+		if (got.Trust == nil) != (want == nil) || want != nil && *got.Trust != *want {
+			t.Errorf("%s: %+v, want %+v", name, got.Trust, want)
+		}
+		if want == nil {
+			continue
+		}
+		plain := Plain(string(b))
+		down := strings.NewReplacer("❯ No, exit", "  No, exit", "  Yes, I", "❯ Yes, I").Replace(plain)
+		if got := Parse(down).Trust; got == nil || !got.Yes || got.Folder != want.Folder {
+			t.Errorf("%s with the cursor on Yes: %+v", name, got)
+		}
+		for _, changed := range []string{
+			strings.Replace(plain, "No, exit", "No, leave", 1),
+			strings.Replace(plain, "enter to confirm", "y to confirm", 1),
+			strings.Replace(plain, "Yes, I trust this", "Always trust this", 1),
+			plain + "\n❯ something after it",
+		} {
+			if got := Parse(changed).Trust; got != nil {
+				t.Errorf("%s: a changed question passed: %+v", name, got)
+			}
+		}
+	}
+}

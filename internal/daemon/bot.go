@@ -43,7 +43,7 @@ var helpTopics = []helpTopic{
 	{"start", "🏠 Start", `ctg: your Claude Code sessions, from Telegram.
 
 /list shows the sessions. Tap one to select it: plain text you send then goes to that session, typed into its prompt. It is typed only when the prompt is empty and no dialog is open. A session that isn't in tmux gets it through the mailbox, without your authority.
-/new [name] [folder] [-- prompt] starts a session. The name is required. MyApp becomes my-app. The folder stays under your home directory: an exact path starts, a partial path like proj/claude-tel searches, and a missing folder needs a tap on Create. 🆕 New asks for the name, then the folder. With more than one Claude account it also asks which one, the last used first; /settings names them.
+/new [name] [folder] [-- prompt] starts a session. The name is required. MyApp becomes my-app. The folder stays under your home directory: an exact path starts, a partial path like proj/claude-tel searches, and a missing folder needs a tap on Create. 🆕 New asks for the name, then the folder. In a folder Claude Code does not trust yet, the bot asks whether to trust it. With more than one Claude account it also asks which one, the last used first; /settings names them.
 /resume [text] lists past sessions, newest first, 10 a page. Text filters the title, branch, and folder. A session that is already running is selected. Its folder can be anywhere it can still be read. It runs with the account it last ran with. ⏪ Resume opens the list.
 /end [n] asks first. It says when a turn or background work is running, types /exit, and closes a claude-* tmux session that has no other windows. Otherwise it closes only the pane. A read-only session is removed from the list.
 /mode [n] offers Manual, Accept edits and Plan. Auto and bypass are never offered. A switch that passes through auto waits until the session is idle.
@@ -545,6 +545,11 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 		return
 	case "ac":
 		v = d.accountsView()
+	case "tq", "ty", "tn":
+		if s != nil && s.Starting != nil {
+			toast = d.onTrust(s, parts[0], q.Message.MessageID)
+		}
+		return
 	case "s", "o":
 		if s == nil {
 			v = d.listView()
@@ -825,6 +830,7 @@ Session status
 ☁️ cloud session — cloud session running
 🔌 MCP task — background MCP task running
 🧵 other task — another kind of background work
+⏳ starting — started from here, and not checked in yet
 💤 idle — waiting for your next prompt
 💤⏰ idle (scheduled) — will wake itself on a timer
 💤 … still running — idle, with a shell or a monitor left

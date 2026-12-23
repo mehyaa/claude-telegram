@@ -26,6 +26,7 @@ func (d *Daemon) watchLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			d.watch()
+			d.watchStarting()
 		}
 	}
 }

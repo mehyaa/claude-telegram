@@ -33,7 +33,8 @@ type session struct {
 	Transcript string    `json:"transcript,omitempty"`
 	ReadTo     int64     `json:"read_to,omitempty"` // how far the transcript has been read
 	Version    string    `json:"version,omitempty"`
-	Account    string    `json:"account,omitempty"` // its config folder
+	Account    string    `json:"account,omitempty"`  // its config folder
+	Starting   *starting `json:"starting,omitempty"` // set until a session ctg started checks in
 	Busy       bool      `json:"busy"`
 	Ran        bool      `json:"ran,omitempty"`         // a turn has started or ended (Q58)
 	TurnFrom   string    `json:"turn_from,omitempty"`   // terminal, telegram, or task
@@ -203,11 +204,19 @@ func (d *Daemon) register(in ipc.Session, branch string) *session {
 			}
 		}
 	}
-	if s == nil {
-		s = &session{ID: in.ID, Num: d.freeNum()}
-		d.st.Sessions = append(d.st.Sessions, s)
-		slices.SortFunc(d.st.Sessions, func(a, b *session) int { return a.Num - b.Num })
+	if s == nil && in.Pane != "" {
+		for _, o := range d.st.Sessions {
+			if o.Starting != nil && o.Pane == in.Pane && o.TmuxSocket == in.TmuxSocket {
+				d.rekey(o, in.ID)
+				s = o
+				break
+			}
+		}
 	}
+	if s == nil {
+		s = d.newSession(in.ID)
+	}
+	s.Starting = nil
 	s.PID, s.ProcStart = in.PID, start
 	s.Cwd, s.Branch = in.Cwd, branch
 	s.Pane, s.TmuxSocket, s.Mailbox = in.Pane, in.TmuxSocket, in.Mailbox
@@ -219,6 +228,13 @@ func (d *Daemon) register(in ipc.Session, branch string) *session {
 		s.Name = in.Name
 	}
 	d.noteAccount(s)
+	return s
+}
+
+func (d *Daemon) newSession(id string) *session {
+	s := &session{ID: id, Num: d.freeNum()}
+	d.st.Sessions = append(d.st.Sessions, s)
+	slices.SortFunc(d.st.Sessions, func(a, b *session) int { return a.Num - b.Num })
 	return s
 }
 

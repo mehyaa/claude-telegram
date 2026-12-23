@@ -16,6 +16,7 @@ import (
 type Screen struct {
 	Prompt *Prompt // nil when the prompt box isn't drawn, as while a dialog is open
 	Busy   bool    // a turn is running ("esc to interrupt")
+	Trust  *Trust  // set while Claude Code asks whether to trust the folder
 	Mode   string  // the permission mode under the prompt box: manual, accept, plan, auto or bypass; empty when it isn't shown
 }
 
@@ -54,6 +55,9 @@ func Parse(text string) Screen {
 
 	var s Screen
 	s.Prompt, s.Busy, s.Mode = parsePrompt(lines, raw, bright, floor)
+	if s.Prompt == nil {
+		s.Trust = parseTrust(lines)
+	}
 	return s
 }
 
