@@ -82,6 +82,7 @@ func Requests(event string, in Input, env Env) []ipc.Request {
 		if pid <= 0 && env("CLAUDE_PID") == "" {
 			pid = findClaudePID(os.Getppid())
 		}
+		job, from := jobOf(env("CLAUDE_JOB_DIR"), sid)
 		return []ipc.Request{{Op: ipc.OpRegister, Session: &ipc.Session{
 			ID:         sid,
 			PID:        pid,
@@ -92,12 +93,17 @@ func Requests(event string, in Input, env Env) []ipc.Request {
 			Transcript: in.TranscriptPath,
 			Version:    version(pid),
 			Name:       in.SessionTitle,
+			Job:        job,
+			From:       from,
 		}}}
 	case "SessionEnd":
 		if in.Reason == "clear" {
 			return nil // the same process registers again at once and keeps its number
 		}
-		return []ipc.Request{{Op: ipc.OpEnd, SessionID: sid}}
+		// A background session ends when it is stopped, which comes before
+		// resuming it in a terminal.
+		job, _ := jobOf(env("CLAUDE_JOB_DIR"), sid)
+		return []ipc.Request{{Op: ipc.OpEnd, SessionID: sid, Moving: job != "" || wentToBackground(in.TranscriptPath, sid)}}
 	case "UserPromptSubmit":
 		r := ipc.Request{Op: ipc.OpUpdate, SessionID: sid, State: ipc.StateBusy, Cwd: in.Cwd, Prompt: clip(in.Prompt, promptKept)}
 		if in.SessionTitle != "" {

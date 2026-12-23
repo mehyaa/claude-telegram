@@ -758,7 +758,9 @@ func (d *Daemon) line(s *session) string {
 	if f := d.followOf(s.ID); f != nil {
 		l += " · 👁 " + f.mode()
 	}
-	if s.Pane == "" {
+	if s.Job != "" {
+		l += " · 🌙 background"
+	} else if s.Pane == "" {
 		l += " · 👁 read-only"
 	}
 	if d.sessionMuted(s) {
@@ -870,6 +872,7 @@ Session flags
 → selected — plain text goes to this session
 👁 chat / agent / full — streaming with /follow
 👁 read-only — not in tmux (mailbox only)
+🌙 background — runs without a terminal, after /bg or from claude agents (mailbox only)
 🔕 muted — pings paused
 📎 file waiting — upload queued for next message
 
@@ -936,6 +939,8 @@ func (d *Daemon) sessionView(s *session) view {
 	}
 	if s.Pane != "" {
 		fmt.Fprintf(&b, "tmux pane %s", s.Pane)
+	} else if s.Job != "" {
+		b.WriteString("🌙 in the background: open it with claude attach " + s.Job)
 	} else {
 		b.WriteString("not in tmux: read-only")
 	}

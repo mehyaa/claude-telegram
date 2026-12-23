@@ -5,12 +5,16 @@ The bridge between the Claude Code sessions on this workstation and one paired T
 ## Language
 
 **Session**:
-An interactive Claude Code conversation registered with the bridge. It keeps one number until it ends.
+An interactive Claude Code conversation registered with the bridge. It keeps one number until it ends, also when it moves to the background and back.
 _Avoid_: Chat, thread
 
 **Read-only session**:
 A session with no tmux pane. It can be listed and reached through the mailbox, and it cannot be typed into.
 _Avoid_: Headless session, editor session
+
+**Background session**:
+A read-only session that Claude Code runs without a terminal, after `/bg` or from `claude agents`. It is the same session as before the move, with the same number, although Claude Code gives it a new ID.
+_Avoid_: Job, detached session, background task
 
 **Mailbox**:
 The cross-session channel. A message on it is a peer message and is not the owner.

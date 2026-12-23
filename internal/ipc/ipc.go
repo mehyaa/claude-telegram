@@ -67,6 +67,7 @@ type Request struct {
 	Key        string    `json:"key,omitempty"`
 	Note       string    `json:"note,omitempty"`
 	Text       string    `json:"text,omitempty"`        // OpSend: Markdown body
+	Moving     bool      `json:"moving,omitempty"`      // OpEnd: it starts again elsewhere, as far as is known
 	Path       string    `json:"path,omitempty"`        // OpSendFile: absolute
 	SessionNum int       `json:"session_num,omitempty"` // OpSend, OpSendFile: optional session number
 }
@@ -112,6 +113,8 @@ type Session struct {
 	Transcript string `json:"transcript,omitempty"`  // transcript_path
 	Version    string `json:"version,omitempty"`     // Claude Code version
 	Name       string `json:"name,omitempty"`        // the session's own name, if any
+	Job        string `json:"job,omitempty"`         // what claude attach takes, when it runs in the background
+	From       string `json:"from,omitempty"`        // the session that went to the background as this one
 }
 
 // Item is something waiting for the owner.

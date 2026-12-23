@@ -174,6 +174,13 @@ A session that is not in tmux is read-only. Text and files still reach it,
 through Claude Code's mailbox, as a message that is not you: it carries no
 authority and is never an approval.
 
+A session that runs in the background, after `/bg` or from `claude agents`, is
+marked 🌙 and works like a read-only one. Its dialogs can still be answered from
+Telegram. It keeps its number, open questions, mute, and follow when it moves to
+the background and when you bring it back within a minute. A session you resume
+within a day gets its old number back if that is free. The session view shows
+the `claude attach` command that opens it.
+
 ### Pings
 
 A one-line ping arrives when a session needs you. Everything else waits

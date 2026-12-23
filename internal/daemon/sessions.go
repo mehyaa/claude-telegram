@@ -54,7 +54,8 @@ type session struct {
 	NextItem   int        `json:"next_item"`
 	Items      []*item    `json:"items,omitempty"`
 	Cards      []*card    `json:"cards,omitempty"` // the messages with its open questions
-	Was        []string   `json:"was,omitempty"`   // the IDs it had before a /clear
+	Job        string     `json:"job,omitempty"`   // what claude attach takes, when it runs in the background
+	Was        []string   `json:"was,omitempty"`   // the IDs it had before a /clear or a move to the background
 	Files      []string   `json:"files,omitempty"` // uploads waiting for the next message (Q75)
 
 	tail      *transcript.Tail
@@ -233,8 +234,20 @@ func (d *Daemon) register(in ipc.Session, branch string) *session {
 			}
 		}
 	}
+	if s == nil && in.From != "" {
+		s = d.byID(in.From) // its end hasn't been heard of yet
+	}
+	if s == nil {
+		s = d.arrive(in)
+	}
+	if s != nil && s.ID != in.ID {
+		d.rekey(s, in.ID)
+	}
 	if s == nil {
 		s = d.newSession(in.ID)
+	}
+	if in.Job != "" || s.PID != in.PID || s.ProcStart != start {
+		s.Job = in.Job
 	}
 	s.Starting = nil
 	s.PID, s.ProcStart = in.PID, start
@@ -253,9 +266,16 @@ func (d *Daemon) register(in ipc.Session, branch string) *session {
 
 func (d *Daemon) newSession(id string) *session {
 	s := &session{ID: id, Num: d.freeNum()}
+	if n, ok := d.st.Nums[id]; ok && !d.numTaken(n.Num) {
+		s.Num = n.Num // it was resumed
+	}
+	d.addSession(s)
+	return s
+}
+
+func (d *Daemon) addSession(s *session) {
 	d.st.Sessions = append(d.st.Sessions, s)
 	slices.SortFunc(d.st.Sessions, func(a, b *session) int { return a.Num - b.Num })
-	return s
 }
 
 func (d *Daemon) rekey(s *session, id string) {
@@ -279,32 +299,59 @@ func (d *Daemon) rekey(s *session, id string) {
 
 func (d *Daemon) freeNum() int {
 	for n := 1; ; n++ {
-		if d.byNum(n) == nil {
+		if !d.numTaken(n) {
 			return n
 		}
 	}
 }
 
+func (d *Daemon) numTaken(n int) bool {
+	return d.byNum(n) != nil || slices.ContainsFunc(d.st.Moving, func(m *moving) bool { return m.Session.Num == n })
+}
+
 // end forgets a session. Pings for its open items say so.
 func (d *Daemon) end(id string) {
-	i := slices.IndexFunc(d.st.Sessions, func(s *session) bool { return s.ID == id })
-	if i < 0 {
+	s := d.byID(id)
+	if s == nil {
 		return
 	}
-	s := d.st.Sessions[i]
+	d.closeItems(s, func(*item) bool { return true })
+	if d.followOf(id) != nil {
+		d.flushFollowSession(s, true)
+		d.removeFollow(id)
+		d.reply("⏹ "+s.ref()+" ended; stopped following it.", nil)
+	}
+	d.drop(s)
+	if s.Starting == nil {
+		if d.st.Nums == nil {
+			d.st.Nums = map[string]numWas{}
+		}
+		d.st.Nums[id] = numWas{s.Num, d.now()}
+	}
+}
+
+// closeItems closes those of s's items that which picks, because its process
+// ended.
+func (d *Daemon) closeItems(s *session, which func(*item) bool) {
+	var kept []*item
 	for _, it := range s.Items {
+		if !which(it) {
+			kept = append(kept, it)
+			continue
+		}
 		it.closed = true
 		it.release(nil)
 		text := fmt.Sprintf("⏹ %s · %s · session ended", it.Num, s.label())
 		d.finishPing(it, text)
 		d.closeOnCards(s, it, text)
 	}
-	if d.followOf(id) != nil {
-		d.flushFollowSession(s, true)
-		d.removeFollow(id)
-		d.reply("⏹ "+s.ref()+" ended; stopped following it.", nil)
-	}
-	d.st.Sessions = slices.Delete(d.st.Sessions, i, i+1)
+	s.Items = kept
+}
+
+// drop takes s off the list, with what is kept under its ID.
+func (d *Daemon) drop(s *session) {
+	id := s.ID
+	d.st.Sessions = slices.DeleteFunc(d.st.Sessions, func(o *session) bool { return o == s })
 	delete(d.st.Mute.Sessions, id)
 	if d.st.Selected == id {
 		d.st.Selected = ""
@@ -315,6 +362,7 @@ func (d *Daemon) end(id string) {
 // valid working directory. A SessionEnd hook can be cut off after 1.5 s, so
 // the daemon can't rely on hearing about every end.
 func (d *Daemon) prune() {
+	d.settle()
 	var gone []string
 	for _, s := range d.st.Sessions {
 		if !validCwd(s.Cwd) || (s.PID == 0 && s.Pane == "" && s.Mailbox == "") {
