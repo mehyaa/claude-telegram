@@ -40,6 +40,8 @@ type MismatchError struct {
 	Want string // what was expected
 	Saw  string // what the screen showed instead
 	Sent bool   // whether any key had been pressed already
+	// Prompt says whether the screen had a prompt box.
+	Prompt bool
 }
 
 func (e *MismatchError) Error() string {
@@ -75,7 +77,7 @@ func (dr *Driver) await(want string, check func(screen.Screen) string) (screen.S
 			return s, nil
 		}
 		if time.Now().After(deadline) {
-			return s, &MismatchError{Want: want, Saw: saw, Sent: dr.sent}
+			return s, &MismatchError{Want: want, Saw: saw, Sent: dr.sent, Prompt: s.Prompt != nil}
 		}
 		time.Sleep(dr.poll())
 	}

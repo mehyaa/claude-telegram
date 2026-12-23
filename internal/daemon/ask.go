@@ -84,13 +84,16 @@ func (d *Daemon) serveAsk(ctx context.Context, c net.Conn, req ipc.Request) {
 // PermissionRequest doesn't know.
 func (d *Daemon) attach(s *session, in ipc.Item) *item {
 	free := func(it *item) bool {
-		return isDialog(it) && it.waiter == nil && !it.decided && it.Tool == in.Tool && it.Agent == in.Agent
+		return isDialog(it) && it.waiter == nil && !it.decided && !it.lost && it.Tool == in.Tool && it.Agent == in.Agent
 	}
 	i := slices.IndexFunc(s.Items, func(it *item) bool {
 		return free(it) && (it.baseKey() == in.Key || ipc.PermKey(it.Tool, it.Detail) == in.Key)
 	})
 	if i < 0 && in.Kind != ipc.KindPermission {
-		i = slices.IndexFunc(s.Items, free)
+		// The newest: PreToolUse runs right before, and an older one may be
+		// left from a dialog whose hook ended.
+		for i = len(s.Items) - 1; i >= 0 && !free(s.Items[i]); i-- {
+		}
 	}
 	var it *item
 	if i >= 0 {
@@ -122,6 +125,7 @@ func (it *item) baseKey() string {
 func (d *Daemon) decide(s *session, it *item, what string, dec ipc.Decision) {
 	it.release(&dec)
 	it.decided, it.how, it.AnsweredBy = true, what, "telegram"
+	it.decidedAt, it.allowed = d.now(), dec.Behavior == ipc.Allow
 	d.record("answer", s.ref(), it.Num+" "+what)
 	d.editViews(it, fmt.Sprintf("📤 %s · %s · sent from Telegram (%s). Waiting for Claude Code.", it.Num, s.label(), what))
 }

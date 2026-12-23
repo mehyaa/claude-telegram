@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,12 +69,21 @@ func (d *Daemon) statusView(tag string, checked bool, relErr error) view {
 	if len(d.st.Sessions) == 0 {
 		b.WriteString("No sessions.\n")
 	}
+	var versions []string
 	for _, s := range d.st.Sessions {
 		line := s.ref()
 		if s.Version != "" {
 			line += " · " + s.Version
 		}
 		b.WriteString(line + "\n")
+		if !slices.Contains(versions, s.Version) {
+			versions = append(versions, s.Version)
+		}
+	}
+	for _, v := range versions {
+		for _, what := range d.brokenPaths(v) {
+			b.WriteString("⚠️ " + v + ": " + what + "\n")
+		}
 	}
 	b.WriteString("\nInstalled\n")
 	b.WriteString(d.installLines())
