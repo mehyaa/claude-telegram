@@ -355,11 +355,14 @@ type state struct {
 	Offset   int64      `json:"offset"`             // next getUpdates offset
 	Selected string     `json:"selected,omitempty"` // session ID shown as "→ n" in the header (Q14)
 	Sessions []*session `json:"sessions"`
-	Mute     mute       `json:"mute"`
-	Follow   *follow    `json:"follow,omitempty"`  // legacy single follow, migrated on load
-	Follows  []*follow  `json:"follows,omitempty"` // sessions being streamed
-	Await    *awaiting  `json:"await,omitempty"`   // the text the owner was asked to type next
-	Prefs    prefs      `json:"prefs,omitempty"`
+	Moving   []*moving  `json:"moving,omitempty"` // sessions between two processes
+	// Nums are the numbers of sessions that ended, by session ID.
+	Nums    map[string]numWas `json:"nums,omitempty"`
+	Mute    mute              `json:"mute"`
+	Follow  *follow           `json:"follow,omitempty"`  // legacy single follow, migrated on load
+	Follows []*follow         `json:"follows,omitempty"` // sessions being streamed
+	Await   *awaiting         `json:"await,omitempty"`   // the text the owner was asked to type next
+	Prefs   prefs             `json:"prefs,omitempty"`
 	// Accounts is what is known of each config folder, by its path.
 	Accounts map[string]*account     `json:"accounts,omitempty"`
 	Bundles  []*bundle               `json:"bundles,omitempty"`  // pings that can still grow
@@ -609,7 +612,11 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		}
 		d.published(s, *req.Artifact, replay)
 	case ipc.OpEnd:
-		d.end(req.SessionID)
+		if s := d.byID(req.SessionID); s != nil && req.Moving {
+			d.leave(s)
+		} else {
+			d.end(req.SessionID)
+		}
 	case ipc.OpItemAdd:
 		s := d.byID(req.SessionID)
 		if req.SessionID == "" {
