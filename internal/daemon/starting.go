@@ -43,15 +43,20 @@ func (d *Daemon) noteStarting(name, dir, pane, socket string, fresh bool) {
 // watchStarting looks at the screens of the sessions that are starting.
 func (d *Daemon) watchStarting() {
 	d.mu.Lock()
-	var all []*session
+	type job struct {
+		s    *session
+		term drive.Terminal
+	}
+	var all []job
 	for _, s := range d.st.Sessions {
 		if s.Starting != nil {
-			all = append(all, s)
+			all = append(all, job{s, d.cfg.Terminal(s.TmuxSocket, s.Pane)})
 		}
 	}
 	d.mu.Unlock()
-	for _, s := range all {
-		text, err := d.cfg.Terminal(s.TmuxSocket, s.Pane).Capture()
+	for _, j := range all {
+		s := j.s
+		text, err := j.term.Capture()
 		d.mu.Lock()
 		if s.Starting != nil && d.byID(s.ID) == s {
 			d.lookAtStart(s, text, err)
