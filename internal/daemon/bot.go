@@ -78,13 +78,14 @@ A photo or a file sent here is saved under the selected session's .ctg-uploads/,
 	{"pings", "💤 Pings", `💤 Pings
 
 An idle session pings once. With only a shell or a monitor left, it pings after 5 quiet minutes. The ping is skipped when the turn was typed in the terminal and that tmux client was used in the last minute, and when a question was just sent.
-/settings turns idle pings and reminders on and off for every session. Reminders are off until you turn them on. ⋯ on a session sets both for that session.
+A turn that ends on an error, such as a usage limit, pings with the reason, and again when the session goes on by itself. What auto mode blocks pings too; /settings turns that off.
+/settings turns idle pings and reminders on and off for every session. Reminders are off until you turn them on. They cover idle sessions and unanswered questions. ⋯ on a session sets both for that session.
 /mute [n] [30m|2h|1d] stops pings for all sessions or session n, idle pings and reminders included. Without a duration the mute lasts until /unmute.
 /unmute [n] turns pings back on. Plain /unmute ends every mute.
 /status shows how long the bot has been up, its version, a newer release when there is one, the Claude Code versions in use, what is installed, for each Claude Code config folder, and the last error.
 /host shows this machine: CPU, memory, disks, GPU, failed services, and what each session uses. The bot also tells you once when a disk passes 90%, when memory is short for 5 minutes, and when a service fails; /settings turns that off.
 
-A session shows ⚙️ working, ❓ waiting, the icon of its background work, 💤 idle, or 💤⏰ when it will wake itself. /legend lists every icon.`},
+A session shows ⚙️ working, ❓ waiting, ⛔ stopped by an error, the icon of its background work, 💤 idle, or 💤⏰ when it will wake itself. /legend lists every icon.`},
 }
 
 // view is a message's text and buttons.
@@ -848,6 +849,7 @@ Session status
 🔌 MCP task — background MCP task running
 🧵 other task — another kind of background work
 ⏳ starting — started from here, and not checked in yet
+⛔ stopped — the last turn ended on an error, such as a usage limit
 💤 idle — waiting for your next prompt
 💤⏰ idle (scheduled) — will wake itself on a timer
 💤 … still running — idle, with a shell or a monitor left
@@ -927,6 +929,9 @@ func (d *Daemon) sessionView(s *session) view {
 	}
 	if f, ok := d.folder(s.Account); ok && s.Account != "" && len(d.folders()) > 1 {
 		b.WriteString(" · 👤 " + d.accountLabel(f))
+	}
+	if f := s.Failed; f != nil && !s.Busy {
+		fmt.Fprintf(&b, "\n%s · %s", f.Title, d.ago(f.At))
 	}
 	if s.hasWork() {
 		fmt.Fprintf(&b, "\n%s", s.taskSummary())

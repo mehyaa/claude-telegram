@@ -16,7 +16,8 @@ import (
 type prefs struct {
 	Pings     *bool `json:"pings,omitempty"`
 	Reminders *bool `json:"reminders,omitempty"`
-	Host      *bool `json:"host,omitempty"` // alerts about the machine; on by default
+	Host      *bool `json:"host,omitempty"`   // alerts about the machine; on by default
+	Blocks    *bool `json:"blocks,omitempty"` // what auto mode blocked; on by default
 }
 
 // reminderAfter is how long after going idle each reminder is sent (Q73).
@@ -163,6 +164,9 @@ func (s *session) mark() string {
 	if s.Busy {
 		return "⚙️" + bg
 	}
+	if s.Failed != nil {
+		return "⛔" + bg
+	}
 	if bg != "" {
 		return bg
 	}
@@ -187,6 +191,9 @@ func (s *session) stateLabel() string {
 	}
 	if strings.HasPrefix(m, "⚙️") {
 		return m + " working"
+	}
+	if strings.HasPrefix(m, "⛔") {
+		return m + " stopped"
 	}
 	for _, k := range taskKinds {
 		if m == k.icon {
@@ -309,7 +316,6 @@ func (d *Daemon) noteIdle(s *session, quiet bool) {
 	if !s.settled() {
 		s.IdleAt = time.Time{}
 		s.Pinged = false
-		s.RemindAt = 0
 		return
 	}
 	if !s.wokeAt.IsZero() {
@@ -324,7 +330,6 @@ func (d *Daemon) noteIdle(s *session, quiet bool) {
 	if s.IdleAt.IsZero() {
 		s.IdleAt = d.now()
 		s.Pinged = false
-		s.RemindAt = 0
 	}
 	if s.Pinged || quiet || d.chatID == 0 {
 		if quiet {
@@ -371,36 +376,101 @@ func (d *Daemon) atTerminal(s *session) bool {
 	return d.cfg.ClientActive(s.TmuxSocket, s.Pane, d.now())
 }
 
-// touchSession restarts the reminder clock when an idle session is opened
-// (Q73). The one idle ping is not sent again.
+// touchSession restarts the reminder clock when a session is opened (Q73).
+// The one idle ping is not sent again.
 func (d *Daemon) touchSession(s *session) {
-	if s == nil || !s.settled() || s.IdleAt.IsZero() {
-		return
+	if s != nil {
+		s.SeenAt = d.now()
 	}
-	s.IdleAt = d.now()
-	s.RemindAt = 0
 }
 
+// unanswered are the items to remind of. The questions a turn ended with
+// don't count while another turn runs: the owner may well have moved on.
+func (s *session) unanswered() []*item {
+	var out []*item
+	for _, it := range s.Items {
+		if !it.decided && !it.sending && !it.Sent && (it.Kind != ipc.KindBlock || s.settled()) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// remindSince is when what the owner is reminded of began: the idle stretch,
+// or the last question of a session that isn't idle. It is zero when there is
+// nothing to say.
+func (s *session) remindSince() time.Time {
+	its := s.unanswered()
+	var t time.Time
+	if s.settled() {
+		if !s.Pinged || s.Crons > 0 && len(its) == 0 {
+			return t
+		}
+		t = s.IdleAt
+	} else {
+		for _, it := range its {
+			if it.Added.After(t) {
+				t = it.Added
+			}
+		}
+	}
+	if !t.IsZero() && s.SeenAt.After(t) {
+		return s.SeenAt
+	}
+	return t
+}
+
+// remind mentions idle sessions and open questions again, once per session
+// and step. Steps that passed unseen, under a mute say, are not made up for.
 func (d *Daemon) remind() {
 	for _, s := range d.st.Sessions {
-		if !s.settled() || !s.Pinged || s.IdleAt.IsZero() || s.Crons > 0 || s.RemindAt < 0 {
+		from := s.remindSince()
+		if from.IsZero() {
 			continue
 		}
-		if !d.remindersOn(s) || d.pingsMuted(s) {
+		if !from.Equal(s.RemindFrom) {
+			s.RemindFrom, s.RemindAt = from, 0
+		}
+		if s.RemindAt < 0 || !d.remindersOn(s) || d.pingsMuted(s) {
 			continue
 		}
+		its := s.unanswered()
+		mark := "💤"
+		if !s.settled() {
+			mark = "❓"
+		}
+		waited := d.now().Sub(from)
 		if s.RemindAt >= len(reminderAfter) {
-			d.say(s, fmt.Sprintf("💤 %s: no more reminders", s.titled()))
+			d.say(s, fmt.Sprintf("%s %s: no more reminders", mark, s.titled()))
 			s.RemindAt = -1
 			continue
 		}
-		if d.now().Sub(s.IdleAt) < reminderAfter[s.RemindAt] {
+		if waited < reminderAfter[s.RemindAt] {
 			continue
 		}
-		d.say(s, fmt.Sprintf("💤 %s · %s%s", s.titled(), reminderLabel[s.RemindAt], s.waiting()))
+		for s.RemindAt+1 < len(reminderAfter) && waited >= reminderAfter[s.RemindAt+1] {
+			s.RemindAt++
+		}
+		text := fmt.Sprintf("%s %s · %s", mark, s.titled(), reminderLabel[s.RemindAt])
 		s.RemindAt++
+		if len(its) == 0 {
+			d.say(s, text)
+			continue
+		}
+		text += fmt.Sprintf(" · %d waiting", len(its))
+		for i, it := range its {
+			if i == remindItems {
+				text += fmt.Sprintf("\n… and %d more", len(its)-i)
+				break
+			}
+			text += fmt.Sprintf("\n%s %s %s", icon(it.Kind), it.Num, telegram.Clip(d.mask(s, it.Summary), 100))
+		}
+		d.reply(text, keyboard(row(button("❓ Pending", "p:"+s.scope()), button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()))))
 	}
 }
+
+// remindItems is how many items a reminder names.
+const remindItems = 5
 
 func (d *Daemon) settingsView() view {
 	pings, rem := "on", "off"
@@ -414,11 +484,15 @@ func (d *Daemon) settingsView() view {
 	if d.hostOn() {
 		alerts = "on"
 	}
-	text := fmt.Sprintf("%s\n\n⚙️ Settings\nIdle pings: %s\nReminders: %s\nHost alerts: %s\n\nReminders start 5 minutes after a session goes idle, and stop after 16 hours. Host alerts tell of a full disk, memory running out, and services that fail.", d.header(), pings, rem, alerts)
+	blocks := "off"
+	if d.blocksOn() {
+		blocks = "on"
+	}
+	text := fmt.Sprintf("%s\n\n⚙️ Settings\nIdle pings: %s\nReminders: %s\nHost alerts: %s\nAuto mode blocks: %s\n\nReminders start 5 minutes after a session goes idle or asks something, and stop after 16 hours. Host alerts tell of a full disk, memory running out, and services that fail.", d.header(), pings, rem, alerts, blocks)
 	return view{text, keyboard(
 		row(button("Idle pings: "+pings, "sg:a:p"), button("Reminders: "+rem, "sg:a:r")),
-		row(button("Host alerts: "+alerts, "sg:a:h"), button("👤 Accounts", "ac:a")),
-		row(button("«", "l")),
+		row(button("Host alerts: "+alerts, "sg:a:h"), button("Auto mode blocks: "+blocks, "sg:a:b")),
+		row(button("👤 Accounts", "ac:a"), button("«", "l")),
 	)}
 }
 
@@ -428,6 +502,8 @@ func (d *Daemon) togglePref(which string) {
 		d.st.Prefs.Pings = toggle(d.st.Prefs.Pings, true)
 	case "r":
 		d.st.Prefs.Reminders = toggle(d.st.Prefs.Reminders, false)
+	case "b":
+		d.st.Prefs.Blocks = toggle(d.st.Prefs.Blocks, true)
 	case "h":
 		d.st.Prefs.Host = toggle(d.st.Prefs.Host, true)
 	}

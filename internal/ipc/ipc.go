@@ -26,6 +26,7 @@ const (
 	OpAsk      = "item.ask"       // a dialog opened and its hook waits for the answer; Item is set
 	OpItemDone = "item.close"     // that something was dealt with; Key and Note
 	OpPair     = "pair"           // start pairing; the response has Code
+	OpBlocked  = "blocked"        // auto mode refused an action; Item says which, Note why
 	OpSend     = "send"           // push Markdown to the paired chat; Text is set
 )
 
@@ -53,15 +54,23 @@ type Request struct {
 	State      string    `json:"state,omitempty"`
 	Name       *string   `json:"name,omitempty"`
 	Cwd        string    `json:"cwd,omitempty"`
-	Prompt     string    `json:"prompt,omitempty"` // OpUpdate: the start of a submitted prompt (Q21)
-	Reply      string    `json:"reply,omitempty"`  // OpUpdate at a turn's end: the model's last reply (Q22)
-	Tasks      *[]Task   `json:"tasks,omitempty"`  // Stop: background_tasks, replacing the session's list (Q82)
-	Crons      *int      `json:"crons,omitempty"`  // Stop: how many session_crons are pending
+	Prompt     string    `json:"prompt,omitempty"`  // OpUpdate: the start of a submitted prompt (Q21)
+	Reply      string    `json:"reply,omitempty"`   // OpUpdate at a turn's end: the model's last reply (Q22)
+	Tasks      *[]Task   `json:"tasks,omitempty"`   // Stop: background_tasks, replacing the session's list (Q82)
+	Crons      *int      `json:"crons,omitempty"`   // Stop: how many session_crons are pending
+	Failure    *Failure  `json:"failure,omitempty"` // StopFailure: the turn ended on an error
 	Item       *Item     `json:"item,omitempty"`
 	Key        string    `json:"key,omitempty"`
 	Note       string    `json:"note,omitempty"`
 	Text       string    `json:"text,omitempty"`        // OpSend: Markdown body
 	SessionNum int       `json:"session_num,omitempty"` // OpSend: optional session number
+}
+
+// Failure is why a turn ended without a reply.
+type Failure struct {
+	Kind    string `json:"kind"`              // rate_limit, server_error, …
+	Message string `json:"message,omitempty"` // as shown in the terminal
+	Details string `json:"details,omitempty"`
 }
 
 // Task is one background task from a Stop hook's background_tasks.

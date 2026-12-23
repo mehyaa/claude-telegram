@@ -362,6 +362,7 @@ type state struct {
 	Prefs    prefs      `json:"prefs,omitempty"`
 	// Accounts is what is known of each config folder, by its path.
 	Accounts map[string]*account     `json:"accounts,omitempty"`
+	Bundles  []*bundle               `json:"bundles,omitempty"`  // pings that can still grow
 	Host     map[string]*hostProblem `json:"host,omitempty"`     // what is wrong with the machine
 	LastNew  string                  `json:"last_new,omitempty"` // the config folder /new used last
 	Version  string                  `json:"version,omitempty"`  // the ctg that ran last
@@ -577,7 +578,21 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 				it.Posted = false // the turn it was posted in is over
 			}
 		}
-		d.noteIdle(s, replay)
+		if f := req.Failure; f != nil {
+			s.stopAt = time.Time{} // no reply will be read (compat.go)
+			d.turnFailed(s, *f, replay)
+		} else if req.State == ipc.StateIdle || req.Prompt != "" && s.TurnFrom == "telegram" {
+			s.Failed = nil
+		}
+		d.noteIdle(s, replay || req.Failure != nil) // the failure's ping stands in for the idle one
+	case ipc.OpBlocked:
+		s := d.byID(req.SessionID)
+		if s == nil || req.Item == nil {
+			return fail("unknown session %q", req.SessionID)
+		}
+		if !replay {
+			d.blocked(s, req.Item.Summary, req.Note, req.Item.Agent != "")
+		}
 	case ipc.OpEnd:
 		d.end(req.SessionID)
 	case ipc.OpItemAdd:

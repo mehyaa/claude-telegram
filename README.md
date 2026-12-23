@@ -155,6 +155,7 @@ branch.
 | 🤖 agent | a background agent is still running |
 | 🕸 👥 ☁️ 🔌 🧵 | a workflow, a teammate, a cloud session, an MCP task, or another kind of background work is still running |
 | ⏳ starting | started from Telegram, and not checked in yet |
+| ⛔ stopped | the last turn ended on an error, such as a usage limit |
 | 💤 idle | the turn has ended, and no background work will come back to the session |
 | 💤⏰ | idle, and the session will wake itself |
 
@@ -181,9 +182,24 @@ used in the last minute, and when a question was sent in the last minute. A
 session that will wake itself gets that first ping and no reminders.
 
 Reminders are off until `/settings` turns them on. A session's ⋯ menu can
-override that with ⏰ Reminders, and idle pings with 💤 Pings. Once on, they fire at 5 minutes, 10, 15, 30, 1 hour, 2, 4,
-8, 12, and 16 hours, then one last notice that reminders have stopped. The
-schedule restarts when the session runs again or you open it.
+override that with ⏰ Reminders, and idle pings with 💤 Pings. Once on, they
+fire at 5 minutes, 10, 15, 30, 1 hour, 2, 4, 8, 12, and 16 hours, then one last
+notice that reminders have stopped. They cover an idle session, and one that
+waits for an answer: a dialog, or a question posted while it works. A session
+gets one reminder at a time, with what is waiting. The schedule starts over
+when the session runs again, asks something new, or you open it. A step that
+passes during a mute is not made up for.
+
+When a turn ends on an error, the ping says which: a usage limit, a sign-in, a
+billing problem, or the API failing. The session shows ⛔ until it works again,
+and a second ping says when it went on by itself, as Claude Code can do after a
+usage limit. Sessions that hit the same limit share one ping, which grows
+silently. Turning idle pings off does not stop these; a mute does.
+
+In auto mode a blocked action opens no dialog, so a ping says what was blocked
+and why. Blocks within 5 minutes share one message. It has no button to allow
+the action: auto mode stays on the terminal. Auto mode blocks in `/settings`
+turns these pings off.
 
 A message Telegram doesn't take is sent again: when the connection is back,
 or after the wait Telegram asks for. Messages stay in order. During a backlog
