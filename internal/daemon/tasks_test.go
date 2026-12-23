@@ -99,6 +99,19 @@ func TestWhereTaskOutputIs(t *testing.T) {
 	}
 }
 
+func TestAgentOutputBesideTheTranscript(t *testing.T) {
+	dir := t.TempDir()
+	s := &session{Transcript: filepath.Join(dir, "5cf925ad.jsonl")}
+	os.MkdirAll(filepath.Join(dir, "5cf925ad/subagents"), 0o700)
+	os.WriteFile(filepath.Join(dir, "5cf925ad/subagents/agent-a1.jsonl"), []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"Done"}]}}`+"\n"), 0o600)
+	if got := lastOutput(s.agentTranscript(bgTask{ID: "a1", Kind: "agent"})); got != "Done" {
+		t.Errorf("%q", got)
+	}
+	if got := s.agentTranscript(bgTask{ID: "b1", Kind: "shell"}); got != "" {
+		t.Errorf("a shell has %s", got)
+	}
+}
+
 func TestArtifacts(t *testing.T) {
 	h := newHarness(t).paired().start()
 	h.register("aaaa1111", 101, "/work/a", "%1")
