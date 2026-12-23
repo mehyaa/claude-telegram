@@ -72,6 +72,13 @@ func TestUnattendedSessionsDontJoin(t *testing.T) {
 	if reqs := Requests("SessionStart", input(t, "SessionStart"), env(map[string]string{"CLAUDE_CODE_SESSION_ATTENDED": "1"})); len(reqs) != 1 {
 		t.Errorf("attended session didn't register: %+v", reqs)
 	}
+	// As recorded from /bg, and from a claude -p run in such a session.
+	for entry, want := range map[string]int{"cli": 1, "sdk-cli": 0} {
+		e := env(map[string]string{"CLAUDE_CODE_SESSION_ATTENDED": "0", "CLAUDE_JOB_DIR": "/h/jobs/abc", "CLAUDE_CODE_ENTRYPOINT": entry})
+		if reqs := Requests("SessionStart", input(t, "SessionStart"), e); len(reqs) != want {
+			t.Errorf("%s in the background: %+v", entry, reqs)
+		}
+	}
 }
 
 func TestVersionFromExecutable(t *testing.T) {

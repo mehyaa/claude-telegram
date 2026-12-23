@@ -21,7 +21,7 @@ Non-blocking questions: when you want the owner's input but can keep working mea
 
 Push a message: call send_message with Markdown text to send it to the owner's phone now (same formatting as session content). It is not a question and does not wait for a reply.
 
-Send a file: call send_file with a path to send a screenshot, a report or another file to the owner's phone. Use it when they ask for one, or when seeing it answers better than words.
+Send a file: call send_file with a path to send a screenshot, a report or another file to the owner's phone. Use it when they ask for one, or when seeing it answers better than words. An image arrives at once; for anything else the owner is asked first, so carry on meanwhile. A file with keys or passwords is refused: don't work around that.
 
 Questions in a reply: when a reply asks the owner to decide something, write each question as its own block:
 ❓ **Q<n>** - **<title>**: <question>
@@ -96,7 +96,7 @@ var sendTool = map[string]any{
 var fileTool = map[string]any{
 	"name": "send_file",
 	"description": "Send a file from this machine to the owner's phone now: a screenshot, a report, a build. " +
-		"PNG and JPEG images show in the chat; everything else arrives as a document. At most 50 MB.",
+		"PNG and JPEG images show in the chat at once; anything else is sent as a document once the owner has tapped to allow it. At most 50 MB. Files with keys or passwords are refused.",
 	"inputSchema": map[string]any{
 		"type": "object",
 		"properties": map[string]any{

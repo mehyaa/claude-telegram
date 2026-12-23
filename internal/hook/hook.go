@@ -77,7 +77,10 @@ const (
 func Requests(event string, in Input, env Env) []ipc.Request {
 	// Only interactive sessions join (Q1). `claude -p` runs report
 	// CLAUDE_CODE_SESSION_ATTENDED=0 (entrypoint sdk-cli); interactive ones 1.
-	if env("CLAUDE_CODE_SESSION_ATTENDED") == "0" {
+	// A background session reports 0 too, but is one the owner talks to. A
+	// claude -p that its tools start inherits its job, not its entrypoint.
+	background := env("CLAUDE_JOB_DIR") != "" && env("CLAUDE_CODE_ENTRYPOINT") == "cli"
+	if env("CLAUDE_CODE_SESSION_ATTENDED") == "0" && !background {
 		return nil
 	}
 	sid := in.SessionID

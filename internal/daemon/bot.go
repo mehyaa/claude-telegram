@@ -375,6 +375,12 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 		}
 		return
 	}
+	if parts[0] == "sf" {
+		if len(parts) == 3 {
+			toast = d.onSendFile(parts[1], parts[2] == "y", q.Message.MessageID)
+		}
+		return
+	}
 	s, ok := d.scopeArg(parts)
 	if !ok {
 		toast = "That session has ended."
