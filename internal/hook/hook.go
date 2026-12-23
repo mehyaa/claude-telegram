@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/mehyaa/claude-telegram/internal/config"
+	"github.com/mehyaa/claude-telegram/internal/form"
 	"github.com/mehyaa/claude-telegram/internal/ipc"
 	"github.com/mehyaa/claude-telegram/internal/tmux"
 )
@@ -48,6 +49,14 @@ type Input struct {
 	Crons          []json.RawMessage `json:"session_crons"`
 	Error          string            `json:"error"` // StopFailure
 	ErrorDetails   string            `json:"error_details"`
+	// Elicitation and ElicitationResult
+	Message       string          `json:"message"`
+	Server        string          `json:"mcp_server_name"`
+	Mode          string          `json:"mode"`
+	URL           string          `json:"url"`
+	ElicitationID string          `json:"elicitation_id"`
+	Schema        json.RawMessage `json:"requested_schema"`
+	Action        string          `json:"action"`
 }
 
 // Env reads the hook's environment.
@@ -159,6 +168,19 @@ func Requests(event string, in Input, env Env) []ipc.Request {
 			it.Summary = describeTool(in.ToolName, in.ToolInput, in.Cwd)
 		}
 		return []ipc.Request{{Op: ipc.OpAsk, SessionID: sid, Item: it}}
+	case "Elicitation":
+		r := form.Request{Server: in.Server, Message: in.Message, Mode: in.Mode, URL: in.URL, ID: in.ElicitationID, Schema: in.Schema}
+		detail, err := json.Marshal(r)
+		if err != nil {
+			return nil
+		}
+		return []ipc.Request{{Op: ipc.OpAsk, SessionID: sid, Item: &ipc.Item{
+			Key: ipc.PermKey("form", detail), Kind: ipc.KindForm, Tool: "form", Agent: in.AgentID, Detail: detail,
+			Summary: clip(line(in.Server), 40) + " asks: " + clip(line(in.Message), 200),
+		}}}
+	case "ElicitationResult":
+		note := map[string]string{"accept": "answered", "decline": "declined", "cancel": "cancelled"}[in.Action]
+		return []ipc.Request{{Op: ipc.OpFormDone, SessionID: sid, Key: in.ElicitationID, Note: note, Item: &ipc.Item{Tool: in.Server}}}
 	case "PostToolUse":
 		switch in.ToolName {
 		case askTool:
@@ -381,6 +403,15 @@ func ask(ctx context.Context, req ipc.Request, stdout io.Writer, p config.Paths)
 	case err != nil && !answered(err) && req.Item.Kind == ipc.KindPermission:
 		req.Op = ipc.OpItemAdd // nobody waits by the time this is replayed
 		Spool(p, []ipc.Request{req})
+	case dec != nil && req.Item.Kind == ipc.KindForm:
+		out := map[string]any{"hookEventName": "Elicitation", "action": "decline"}
+		if dec.Behavior == ipc.Allow {
+			out["action"] = "accept"
+			if len(dec.Content) > 0 {
+				out["content"] = dec.Content
+			}
+		}
+		json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": out})
 	case dec != nil:
 		json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName": "PermissionRequest", "decision": dec,
@@ -415,3 +446,6 @@ func Spool(p config.Paths, reqs []ipc.Request) {
 		}
 	}
 }
+
+// line puts text on one line.
+func line(s string) string { return strings.Join(strings.Fields(s), " ") }

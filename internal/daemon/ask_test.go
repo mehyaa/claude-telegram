@@ -228,7 +228,7 @@ func TestDecisionHoldsNoLastingPermission(t *testing.T) {
 	for i, typ := 0, reflect.TypeOf(ipc.Decision{}); i < typ.NumField(); i++ {
 		fields = append(fields, typ.Field(i).Name)
 	}
-	if want := []string{"Behavior", "UpdatedInput", "Message", "Interrupt"}; !reflect.DeepEqual(fields, want) {
+	if want := []string{"Behavior", "UpdatedInput", "Message", "Content", "Interrupt"}; !reflect.DeepEqual(fields, want) {
 		t.Fatalf("a decision has %v; ADR 0003 allows no lasting permission in it", fields)
 	}
 }

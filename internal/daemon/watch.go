@@ -319,6 +319,7 @@ func answersText(it *item, answers map[string]string) string {
 // closeDialogs closes the session's open dialogs: none survives its turn,
 // but for those of subagents that carry on in the background.
 func (d *Daemon) closeDialogs(s *session, note string) {
+	d.closeForms(s, note)
 	for i := len(s.Items) - 1; i >= 0; i-- {
 		it := s.Items[i]
 		if isDialog(it) && !s.hasTask(it.Agent) {

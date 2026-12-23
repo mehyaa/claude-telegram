@@ -73,7 +73,7 @@ func kindOf(typ string) string {
 
 func (s *session) hasDialog() bool {
 	for _, it := range s.Items {
-		if isDialog(it) {
+		if isDialog(it) || isForm(it) {
 			return true
 		}
 	}

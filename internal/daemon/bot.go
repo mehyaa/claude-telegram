@@ -382,7 +382,7 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 		return
 	}
 	switch parts[0] {
-	case "a", "i", "dm", "ir", "pa", "pd", "pr", "la", "lc", "qo", "qx", "qs", "po", "pk", "px", "ba", "bo", "br":
+	case "a", "i", "dm", "ir", "pa", "pd", "pr", "la", "lc", "qo", "qx", "qs", "po", "pk", "px", "ba", "bo", "br", "fo", "fx", "fs", "fd", "fh":
 		toast = d.onItem(q, parts)
 		return
 	case "ca", "cd":
@@ -880,6 +880,7 @@ Pending items
 ❓ question — AskUserQuestion or closing question
 🔐 permission — tool call needs approval
 📋 plan — ExitPlanMode waiting for review
+📝 form — an MCP server asks you to fill in a form or open a link
 ✖ dismissed — closed from Telegram without answering
 
 Messages (/last & /follow)

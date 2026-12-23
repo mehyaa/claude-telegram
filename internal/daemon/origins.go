@@ -203,6 +203,8 @@ func (d *Daemon) takeReply(t *target, text string) {
 		}
 	case it.Kind == ipc.KindQuestion && len(parseAsk(it.Detail).Questions) == 1:
 		d.takeItemText(s, it, "other", 0, text)
+	case isForm(it) && typedField(it):
+		d.takeItemText(s, it, "field", 0, text)
 	default:
 		// "Yes" and "no" are too easily misread for a permission or a plan.
 		d.say(s, it.Num+" needs a button, so your text was not sent.")
