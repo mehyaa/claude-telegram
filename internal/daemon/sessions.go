@@ -49,6 +49,7 @@ type session struct {
 	NextItem   int       `json:"next_item"`
 	Items      []*item   `json:"items,omitempty"`
 	Cards      []*card   `json:"cards,omitempty"` // the messages with its open questions
+	Was        []string  `json:"was,omitempty"`   // the IDs it had before a /clear
 	Files      []string  `json:"files,omitempty"` // uploads waiting for the next message (Q75)
 
 	tail      *transcript.Tail
@@ -135,6 +136,14 @@ func (s *session) label() string {
 func (s *session) ref() string { return fmt.Sprintf("%d %s", s.Num, s.label()) }
 
 // tag is how message headers name a session: "#2 myapp-build".
+// id is the session's ID, or "" for no session.
+func (s *session) id() string {
+	if s == nil {
+		return ""
+	}
+	return s.ID
+}
+
 func (s *session) tag() string {
 	if s == nil {
 		return ""
@@ -253,6 +262,7 @@ func (d *Daemon) rekey(s *session, id string) {
 		delete(d.streams, s.ID)
 		d.streams[id] = st
 	}
+	s.Was = append(s.Was, s.ID)
 	s.ID = id
 }
 
@@ -371,7 +381,7 @@ func (d *Daemon) ping(s *session, it *item) {
 		button("✖ Dismiss", "dm:"+s.scope()+":"+it.Num),
 		button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()),
 	))
-	tag := s.tag()
+	tag, sid := s.tag(), s.ID
 	src := d.mask(s, it.sourceJSON())
 	clipped := telegram.Clip(text, 300)
 	btns := buttonLabels(kb)
@@ -382,7 +392,7 @@ func (d *Daemon) ping(s *session, it *item) {
 			return
 		}
 		d.recordMessage(audit.MessageEntry{
-			Op: "send", MsgID: m.MessageID, Kind: "ping", Session: tag,
+			Op: "send", MsgID: m.MessageID, Kind: "ping", Session: tag, SID: sid, Item: it.Key,
 			Text: clipped, Buttons: btns, Sources: []string{src},
 		})
 		d.mu.Lock()

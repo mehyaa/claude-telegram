@@ -158,6 +158,37 @@ func (s *Server) SendAt(chatID int64, chatType, text string, date time.Time) {
 	}})
 }
 
+// Reply delivers text that replies to the bot's message to.
+func (s *Server) Reply(chatID, to int64, text string) {
+	s.push(telegram.Update{Message: s.reply(chatID, to, text)})
+}
+
+// ReplyFile delivers a document that replies to the bot's message to.
+func (s *Server) ReplyFile(chatID, to int64, name string, body []byte, caption string) {
+	m := s.reply(chatID, to, "")
+	s.mu.Lock()
+	if s.files == nil {
+		s.files = map[string][]byte{}
+	}
+	id := fmt.Sprintf("reply%d", m.MessageID)
+	s.files[id] = body
+	s.mu.Unlock()
+	m.Caption, m.Document = caption, &telegram.Document{FileID: id, FileName: name, FileSize: int64(len(body))}
+	s.push(telegram.Update{Message: m})
+}
+
+func (s *Server) reply(chatID, to int64, text string) *telegram.Message {
+	s.mu.Lock()
+	id := s.nextMsg
+	s.nextMsg++
+	s.mu.Unlock()
+	chat := telegram.Chat{ID: chatID, Type: "private"}
+	return &telegram.Message{
+		MessageID: id, Chat: chat, From: &telegram.User{ID: chatID}, Date: time.Now().Unix(), Text: text,
+		ReplyTo: &telegram.Message{MessageID: to, Chat: chat, From: &telegram.User{ID: 1, IsBot: true}},
+	}
+}
+
 // File delivers a document to the private chat, and serves its bytes from getFile.
 func (s *Server) File(chatID int64, fileID, name string, body []byte, caption string) {
 	s.FileSized(chatID, fileID, name, int64(len(body)), body, caption)

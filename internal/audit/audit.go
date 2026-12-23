@@ -37,6 +37,8 @@ type MessageEntry struct {
 	MsgID   int64     `json:"msg_id,omitempty"`  // Telegram message ID
 	Kind    string    `json:"kind,omitempty"`    // "follow", "last", "ping", "idle", "view", etc.
 	Session string    `json:"session,omitempty"` // "#2 myapp-build"
+	SID     string    `json:"sid,omitempty"`     // the session's ID, for replies to the message
+	Item    string    `json:"item,omitempty"`    // the key of the pending item it shows
 	Mode    string    `json:"parse_mode,omitempty"`
 	Text    string    `json:"text"`
 	Buttons []string  `json:"buttons,omitempty"`

@@ -79,6 +79,7 @@ type Daemon struct {
 	audit    *audit.Log
 	messages *audit.Log
 	out      *outbox
+	origins  origins // what each message is about (origins.go)
 
 	mu         sync.Mutex
 	st         state
@@ -213,6 +214,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 	d.pruneAudit()
+	if err := d.origins.load(d.cfg.Paths.MessagesFile()); err != nil {
+		d.cfg.Log.Warn("reading the messages log", "err", err)
+	}
 	d.startupReport()
 	d.noteVersion()
 	d.send(func(ctx context.Context) {
@@ -337,6 +341,7 @@ func (d *Daemon) record(action, session, detail string) {
 }
 
 func (d *Daemon) recordMessage(e audit.MessageEntry) {
+	d.origins.note(e)
 	if d.messages == nil {
 		return
 	}

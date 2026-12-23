@@ -40,8 +40,8 @@ func (d *Daemon) sendOutbound(text string, s *session) {
 	var kb *telegram.InlineKeyboardMarkup
 	if len(pages) > 1 {
 		first += fmt.Sprintf("\n(1/%d)", len(pages))
-		id := d.keepPages(pageHead, htmlPages)
+		id := d.keepPages(s, pageHead, htmlPages)
 		kb = keyboard(row(moreButton(id, 1, len(pages))))
 	}
-	d.sendRendered(renderedView{v: view{first, kb}}, "HTML", "send", sessionRef)
+	d.sendRendered(renderedView{v: view{first, kb}}, "HTML", "send", s)
 }

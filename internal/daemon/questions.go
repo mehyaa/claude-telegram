@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mehyaa/claude-telegram/internal/audit"
 	"github.com/mehyaa/claude-telegram/internal/blocks"
 	"github.com/mehyaa/claude-telegram/internal/drive"
 	"github.com/mehyaa/claude-telegram/internal/ipc"
@@ -195,6 +196,7 @@ func (d *Daemon) showStatus(s *session, fresh bool) {
 			return
 		}
 		msg.id = m.MessageID
+		d.origins.note(audit.MessageEntry{Op: "send", MsgID: msg.id, SID: id})
 		if msg.last != "" {
 			d.edit(msg.id, view{msg.last, nil})
 		} else if s := d.byID(id); s != nil && msg.dirty && d.status[id] == msg {
@@ -260,7 +262,7 @@ func (d *Daemon) sendBlocks(s *session) string {
 				it.AnsweredBy = ""
 			}
 			d.record("refused", ref, "answers: "+whyNot(err))
-			d.reply("Didn't send the answers to "+ref+": "+whyNot(err)+".", nil)
+			d.say(s, "Didn't send the answers to "+ref+": "+whyNot(err)+".")
 			if msg != nil && d.status[s.ID] == nil {
 				d.status[s.ID] = msg // it still offers 📤 Send
 			}

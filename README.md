@@ -285,6 +285,14 @@ Text that is not a command goes to the selected session, named in the
 header. A busy session holds it until it can take it. You do not have to
 interrupt just to queue a follow-up.
 
+With several sessions, reply to a message instead: in Telegram, swipe it or
+choose Reply. The text, or a file, goes to the session that message is from, and
+the selected session stays selected. A reply to a question answers it. On a card
+with several questions the text goes to the session as it is, and closes the
+questions it names (`Q16: yes`). A permission or a plan still takes a button. When the
+session has ended, or the message is about no session in particular, nothing is
+sent and the bot says so. This works for messages of the last 14 days.
+
 Before typing, the bot reads the screen. It types only into an empty prompt
 box, on any Claude Code version. The grey prompt Claude Code suggests there
 counts as empty. With a dialog open, or text you are typing at the terminal,
@@ -304,7 +312,7 @@ chat at once, and logs only its length. What the bot shows is masked as
 message still passes through Telegram's servers. A request for text lapses
 after five minutes. `/cancel` drops it sooner.
 
-A photo or a document is saved under the selected session's
+A photo or a document is saved under the selected or replied-to session's
 `.ctg-uploads/`, and that directory is added to `.git/info/exclude`, not to
 `.gitignore`. The bot can download up to 20 MB. A caption is the prompt,
 with the saved path attached. With no caption the file waits for the next

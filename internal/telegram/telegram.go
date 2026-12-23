@@ -37,6 +37,7 @@ type Message struct {
 	Caption   string      `json:"caption,omitempty"`
 	Document  *Document   `json:"document,omitempty"`
 	Photo     []PhotoSize `json:"photo,omitempty"`
+	ReplyTo   *Message    `json:"reply_to_message,omitempty"`
 }
 
 // Document is a file sent to the bot (Q75).
@@ -70,6 +71,7 @@ type Chat struct {
 type User struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username,omitempty"`
+	IsBot    bool   `json:"is_bot,omitempty"`
 }
 
 type CallbackQuery struct {
