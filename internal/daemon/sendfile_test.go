@@ -59,7 +59,7 @@ func TestSendFile(t *testing.T) {
 	if r := send(csv, "totals"); r.As != asked {
 		t.Fatalf("%+v", r)
 	}
-	q := h.expectPrefix(owner, "📎 1 · a wants to send you a file\nreport.csv · 8 B\nin "+dir+"\n\ntotals")
+	q := h.expectPrefix(owner, "📎 1 · a wants to send you a file\nreport.csv · 8 B\nin "+shortPath(dir)+"\n\ntotals")
 	send(csv, "totals") // asked already
 	h.tg.Quiet(t, 100*time.Millisecond)
 	h.tapped(q, "📤 Send it")

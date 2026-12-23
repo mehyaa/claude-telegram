@@ -43,7 +43,9 @@ func (d *Daemon) leave(s *session) {
 // arrive puts a moving session back when in is where it went, and returns it.
 func (d *Daemon) arrive(in ipc.Session) *session {
 	i := slices.IndexFunc(d.st.Moving, func(m *moving) bool {
-		return m.Session.ID == in.ID || in.From != "" && m.Session.ID == in.From
+		// A copy that had no turn in the background can't be resumed, so then
+		// it is the session from before that comes back.
+		return m.Session.ID == in.ID || slices.Contains(m.Session.Was, in.ID) || in.From != "" && m.Session.ID == in.From
 	})
 	if i < 0 {
 		return nil
