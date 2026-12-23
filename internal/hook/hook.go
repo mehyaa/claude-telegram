@@ -35,7 +35,7 @@ type Input struct {
 	TranscriptPath string            `json:"transcript_path"`
 	Cwd            string            `json:"cwd"`
 	Source         string            `json:"source"` // SessionStart
-	Reason         string            `json:"reason"` // SessionEnd
+	Reason         string            `json:"reason"` // SessionEnd, PermissionDenied
 	SessionTitle   string            `json:"session_title"`
 	Prompt         string            `json:"prompt"`
 	ToolName       string            `json:"tool_name"`
@@ -46,6 +46,8 @@ type Input struct {
 	LastMessage    string            `json:"last_assistant_message"` // Stop
 	Background     []ipc.Task        `json:"background_tasks"`       // Stop, SubagentStop
 	Crons          []json.RawMessage `json:"session_crons"`
+	Error          string            `json:"error"` // StopFailure
+	ErrorDetails   string            `json:"error_details"`
 }
 
 // Env reads the hook's environment.
@@ -114,6 +116,18 @@ func Requests(event string, in Input, env Env) []ipc.Request {
 			Op: ipc.OpUpdate, SessionID: sid, State: ipc.StateIdle, Cwd: in.Cwd,
 			Reply: clip(in.LastMessage, replyKept), Tasks: &tasks, Crons: &crons,
 		}}
+	case "StopFailure":
+		if in.AgentID != "" {
+			return nil // a subagent's; the session goes on
+		}
+		return []ipc.Request{{
+			Op: ipc.OpUpdate, SessionID: sid, State: ipc.StateIdle, Cwd: in.Cwd,
+			Failure: &ipc.Failure{Kind: in.Error, Message: clip(in.LastMessage, 1000), Details: clip(in.ErrorDetails, 1000)},
+		}}
+	case "PermissionDenied":
+		return []ipc.Request{{Op: ipc.OpBlocked, SessionID: sid, Note: clip(in.Reason, 1000), Item: &ipc.Item{
+			Key: in.ToolUseID, Tool: in.ToolName, Summary: describeTool(in.ToolName, in.ToolInput, in.Cwd), Agent: in.AgentID,
+		}}}
 	case "PreToolUse":
 		switch in.ToolName {
 		case askTool:

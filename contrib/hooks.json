@@ -43,6 +43,17 @@
         ]
       }
     ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/ctg\" hook StopFailure",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "AskUserQuestion|ExitPlanMode",
@@ -63,6 +74,18 @@
             "type": "command",
             "command": "\"$HOME/.local/bin/ctg\" hook PermissionRequest",
             "timeout": 2592000
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/ctg\" hook PermissionDenied",
+            "timeout": 5
           }
         ]
       }

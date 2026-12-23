@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type Kind int
@@ -128,6 +129,8 @@ type line struct {
 	Subtype     string          `json:"subtype"`
 	IsSidechain bool            `json:"isSidechain"`
 	Denial      string          `json:"toolDenialKind"`
+	APIError    bool            `json:"isApiErrorMessage"`
+	Time        time.Time       `json:"timestamp"`
 	Result      json.RawMessage `json:"toolUseResult"`
 	Message     struct {
 		Content json.RawMessage `json:"content"`
@@ -160,6 +163,16 @@ func Parse(raw []byte) []Event {
 		return nil
 	}
 	return l.events()
+}
+
+// ReplyAt tells when the model wrote this line of the session's transcript.
+// ok is false for any other line, and for an error in a reply's place.
+func ReplyAt(raw []byte) (at time.Time, ok bool) {
+	var l line
+	if json.Unmarshal(raw, &l) != nil || l.Type != "assistant" || l.IsSidechain || l.APIError {
+		return time.Time{}, false
+	}
+	return l.Time, true
 }
 
 func (l *line) events() []Event {

@@ -44,6 +44,9 @@ type session struct {
 	AskedAt    time.Time `json:"asked_at,omitzero"`     // when a question was last pinged
 	Pinged     bool      `json:"idle_pinged,omitempty"` // the one idle ping was sent or skipped
 	RemindAt   int       `json:"remind_at,omitempty"`   // next reminder index; -1 after the last line
+	RemindFrom time.Time `json:"remind_from,omitzero"`  // what that index counts from
+	SeenAt     time.Time `json:"seen_at,omitzero"`      // when the owner last opened it
+	Failed     *failed   `json:"failed,omitempty"`      // its last turn ended on an error (failure.go)
 	Pings      *bool     `json:"pings,omitempty"`       // nil follows the global setting (Q58)
 	Reminders  *bool     `json:"reminders,omitempty"`   // the same, for reminders
 	NextItem   int       `json:"next_item"`
