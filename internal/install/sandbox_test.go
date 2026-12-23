@@ -231,8 +231,8 @@ func TestSandbox(t *testing.T) {
 			}
 		}
 	}
-	if n != 9 {
-		t.Fatalf("%d ctg hook entries after installing twice, want 9", n)
+	if n != 10 {
+		t.Fatalf("%d ctg hook entries after installing twice, want 10", n)
 	}
 	bashrc, _ = os.ReadFile(filepath.Join(home, ".bashrc"))
 	if c := bytes.Count(bashrc, []byte("# ctg: claude in tmux")); c != 1 {

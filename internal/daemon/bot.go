@@ -63,6 +63,7 @@ Muted items still go to /pending; only the ping is skipped.`},
 	{"read", "📜 Reading", `📜 Reading
 
 /last [N] [agent|chat|full] shows the selected session's last N messages (10 by default, 50 at most). 💬 Chat is the default: your prompts and Claude's text. 🤖 Agent is Claude's text only. 🧰 Full adds tool calls, their results, and messages to and from other sessions. 📜 Last asks with buttons; a number only moves the mark, and a mode sends. ✍️ asks for a number.
+🧵 Background, on a session, shows what runs in its background, with the last lines of output.
 /more shows the next page of a long message, as ⏬ More does.
 /follow [n] [agent|chat|full] streams a session's new messages until /unfollow [n|all]. Multiple sessions can be followed at once. 👁 Follow asks which mode.
 /grep [n] text searches transcripts. n is a session that is running, and only counts when more text follows. Otherwise it searches every session from the last 30 days. Up to 10 hits, newest first. 📜 Around shows the five messages around a hit. 🔎 Search asks for the text.
@@ -84,6 +85,8 @@ A turn that ends on an error, such as a usage limit, pings with the reason, and 
 /unmute [n] turns pings back on. Plain /unmute ends every mute.
 /status shows how long the bot has been up, its version, a newer release when there is one, the Claude Code versions in use, what is installed, for each Claude Code config folder, and the last error.
 /host shows this machine: CPU, memory, disks, GPU, failed services, and what each session uses. The bot also tells you once when a disk passes 90%, when memory is short for 5 minutes, and when a service fails; /settings turns that off.
+
+A page a session publishes on claude.ai pings the first time, with a button that opens it, and stays listed on the session.
 
 A session shows ⚙️ working, ❓ waiting, ⛔ stopped by an error, the icon of its background work, 💤 idle, or 💤⏰ when it will wake itself. /legend lists every icon.`},
 }
@@ -403,6 +406,15 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 		return
 	case "k", "kt", "ks", "kr", "kx":
 		toast = d.onKeyboard(q, s, parts)
+		return
+	case "bg":
+		if s != nil {
+			page := 0
+			if len(parts) > 2 {
+				page, _ = strconv.Atoi(parts[2])
+			}
+			d.openTasks(s, page, q.Message.MessageID)
+		}
 		return
 	case "sc":
 		if s == nil {
@@ -936,6 +948,9 @@ func (d *Daemon) sessionView(s *session) view {
 	if s.hasWork() {
 		fmt.Fprintf(&b, "\n%s", s.taskSummary())
 	}
+	if w := d.wakeLines(s); w != "" && !s.Busy {
+		b.WriteString("\n" + w)
+	}
 	if sp := d.st.Mute.Sessions[s.ID]; sp.on(d.now()) {
 		fmt.Fprintf(&b, "\n🔕 muted %s", d.describeMute(sp))
 	}
@@ -953,7 +968,12 @@ func (d *Daemon) sessionView(s *session) view {
 		second = append(second, button("⏹ Interrupt", "x:"+s.scope()))
 	}
 	second = append(second, button("⋯", "mm:"+s.scope()))
-	rows := [][]telegram.InlineKeyboardButton{top, second, row(button("« Sessions", "l"))}
+	rows := [][]telegram.InlineKeyboardButton{top, second}
+	if n := len(s.Tasks); n > 0 {
+		rows = append(rows, row(button(fmt.Sprintf("🧵 Background (%d)", n), "bg:"+s.scope())))
+	}
+	rows = append(rows, s.artifactRows()...)
+	rows = append(rows, row(button("« Sessions", "l")))
 	return view{b.String(), keyboard(rows...)}
 }
 

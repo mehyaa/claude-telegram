@@ -38,6 +38,7 @@ type Event struct {
 	StartID   string // ToolResult: a background task that began
 	StartKind string // "shell" or "agent"
 	StopID    string // ToolUse of TaskStop: the task it kills
+	Output    string // with StartID: the file its output goes to, when the result names it
 	EndedID   string // TaskEnd
 }
 
@@ -227,9 +228,14 @@ func (l *line) events() []Event {
 				AgentID          string            `json:"agentId"`
 				Resumed          string            `json:"resumedAgentId"`
 				Revived          string            `json:"revivedAgentId"`
+				ShellOutput      string            `json:"backgroundOutputPath"`
+				AgentOutput      string            `json:"outputFile"`
 			}
 			if json.Unmarshal(l.Result, &r) == nil {
 				e.Answers = r.Answers
+				if e.Output = r.ShellOutput; e.Output == "" {
+					e.Output = r.AgentOutput
+				}
 				switch {
 				case r.MonitorID != "":
 					e.StartID, e.StartKind = r.MonitorID, "monitor"

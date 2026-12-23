@@ -268,7 +268,7 @@ func (d *Daemon) setTasks(s *session, tasks []ipc.Task, crons int) {
 const taskDescMax = 200
 
 // startTask records a task the session's own transcript shows starting.
-func (d *Daemon) startTask(s *session, id, kind, desc string) {
+func (d *Daemon) startTask(s *session, id, kind, desc, out string) {
 	if id == "" {
 		return
 	}
@@ -278,7 +278,7 @@ func (d *Daemon) startTask(s *session, id, kind, desc string) {
 		s.Tasks = append(s.Tasks, bgTask{ID: id, Since: d.now()})
 	}
 	t := &s.Tasks[i]
-	t.Kind, t.Own = kindOf(kind), true
+	t.Kind, t.Own, t.Out = kindOf(kind), true, out
 	if desc != "" {
 		t.Desc = telegram.Clip(oneLine(desc), taskDescMax)
 	}
@@ -356,7 +356,7 @@ func (d *Daemon) noteIdle(s *session, quiet bool) {
 	if s.hasWork() {
 		text += " · " + s.taskSummary() + " still running"
 	}
-	d.reply(text, keyboard(row(button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()))))
+	d.reply(text, keyboard(row(openButton(s))))
 }
 
 // atTerminal is the skip: the turn was typed in the terminal and that tmux
@@ -465,7 +465,7 @@ func (d *Daemon) remind() {
 			}
 			text += fmt.Sprintf("\n%s %s %s", icon(it.Kind), it.Num, telegram.Clip(d.mask(s, it.Summary), 100))
 		}
-		d.reply(text, keyboard(row(button("❓ Pending", "p:"+s.scope()), button("Open "+fmt.Sprint(s.Num), "o:"+s.scope()))))
+		d.reply(text, keyboard(row(button("❓ Pending", "p:"+s.scope()), openButton(s))))
 	}
 }
 

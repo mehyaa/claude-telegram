@@ -54,8 +54,8 @@ func TestMergeAndRemoveHooks(t *testing.T) {
 			}
 		}
 	}
-	if n != 9 {
-		t.Fatalf("%d ctg hook entries after merging twice, want 9", n)
+	if n != 10 {
+		t.Fatalf("%d ctg hook entries after merging twice, want 10", n)
 	}
 
 	stripped, err := removeHooks(again)

@@ -114,7 +114,7 @@ func Requests(event string, in Input, env Env) []ipc.Request {
 		crons := len(in.Crons)
 		return []ipc.Request{{
 			Op: ipc.OpUpdate, SessionID: sid, State: ipc.StateIdle, Cwd: in.Cwd,
-			Reply: clip(in.LastMessage, replyKept), Tasks: &tasks, Crons: &crons,
+			Reply: clip(in.LastMessage, replyKept), Tasks: &tasks, Crons: &crons, Wakes: wakes(in.Crons),
 		}}
 	case "StopFailure":
 		if in.AgentID != "" {
@@ -160,8 +160,25 @@ func Requests(event string, in Input, env Env) []ipc.Request {
 		case planTool:
 			return []ipc.Request{{Op: ipc.OpItemDone, SessionID: sid, Key: in.ToolUseID, Note: "approved"}}
 		}
+		if a := artifactOf(in.ToolName, in.ToolInput, in.ToolResponse); a != nil {
+			return []ipc.Request{{Op: ipc.OpArtifact, SessionID: sid, Artifact: a}}
+		}
 	}
 	return nil
+}
+
+// wakes keeps what is shown of the scheduled wake-ups. Each is read by itself,
+// so one in an unknown form doesn't cost the whole hook.
+func wakes(in []json.RawMessage) []ipc.Wake {
+	var out []ipc.Wake
+	for _, raw := range in[:min(len(in), 20)] {
+		var w ipc.Wake
+		if json.Unmarshal(raw, &w) == nil && w.Schedule != "" {
+			w.Prompt = clip(w.Prompt, 200)
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // version reads the Claude Code version from the session's executable,

@@ -100,6 +100,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "Artifact|mcp__.*[Aa]rtifacts.*__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/ctg\" hook PostToolUse",
+            "timeout": 5
+          }
+        ]
       }
     ]
   }
