@@ -26,6 +26,7 @@ import (
 	"github.com/mehyaa/claude-telegram/internal/audit"
 	"github.com/mehyaa/claude-telegram/internal/config"
 	"github.com/mehyaa/claude-telegram/internal/drive"
+	"github.com/mehyaa/claude-telegram/internal/host"
 	"github.com/mehyaa/claude-telegram/internal/ipc"
 	"github.com/mehyaa/claude-telegram/internal/telegram"
 	"github.com/mehyaa/claude-telegram/internal/tmux"
@@ -65,6 +66,9 @@ type Config struct {
 	// Release returns the latest tag, such as v0.3.1. Nil skips the check,
 	// so a test never calls GitHub.
 	Release func() (string, error)
+	// Host reads the machine; nil means this one.
+	Host      *host.Reader
+	HostEvery time.Duration // how often it is looked after
 	// Update runs ctg update. Nil means update.Run.
 	Update func() (string, error)
 }
@@ -94,6 +98,8 @@ type Daemon struct {
 
 	draft  *draft            // a new or resume flow; not saved
 	rename map[string]string // session id → /rename once it checks in
+
+	memLowAt time.Time // since when memory is short (host.go)
 
 	misses map[string]int // "version path" → failures in a row (compat.go)
 
@@ -141,6 +147,12 @@ func New(cfg Config) *Daemon {
 	}
 	if cfg.WatchEvery == 0 {
 		cfg.WatchEvery = time.Second
+	}
+	if cfg.Host == nil {
+		cfg.Host = &host.Reader{}
+	}
+	if cfg.HostEvery == 0 {
+		cfg.HostEvery = time.Minute
 	}
 	if cfg.SubsEvery == 0 {
 		cfg.SubsEvery = 5 * time.Second
@@ -219,6 +231,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	wg.Go(func() { d.pollLoop(ctx) })
 	wg.Go(func() { d.tickLoop(ctx) })
 	wg.Go(func() { d.watchLoop(ctx) })
+	wg.Go(func() { d.hostLoop(ctx) })
 	wg.Go(func() { d.serve(ctx, ln) })
 	d.cfg.Log.Info("ctg daemon running", "socket", d.cfg.Paths.Socket)
 	<-ctx.Done()
@@ -343,9 +356,10 @@ type state struct {
 	Await    *awaiting  `json:"await,omitempty"`   // the text the owner was asked to type next
 	Prefs    prefs      `json:"prefs,omitempty"`
 	// Accounts is what is known of each config folder, by its path.
-	Accounts map[string]*account `json:"accounts,omitempty"`
-	LastNew  string              `json:"last_new,omitempty"` // the config folder /new used last
-	Version  string              `json:"version,omitempty"`  // the ctg that ran last
+	Accounts map[string]*account     `json:"accounts,omitempty"`
+	Host     map[string]*hostProblem `json:"host,omitempty"`     // what is wrong with the machine
+	LastNew  string                  `json:"last_new,omitempty"` // the config folder /new used last
+	Version  string                  `json:"version,omitempty"`  // the ctg that ran last
 	// Claude says, per Claude Code version and path, that it works or what
 	// doesn't (compat.go).
 	Claude map[string]map[string]string `json:"claude,omitempty"`

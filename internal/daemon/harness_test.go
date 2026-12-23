@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mehyaa/claude-telegram/internal/config"
+	"github.com/mehyaa/claude-telegram/internal/host"
 	"github.com/mehyaa/claude-telegram/internal/ipc"
 	"github.com/mehyaa/claude-telegram/internal/telegram/fake"
 )
@@ -122,8 +123,12 @@ func (h *harness) config() Config {
 			}
 			return ""
 		},
-		Environ:      func(int) []string { return nil },
-		PollTimeout:  1,
+		Environ:     func(int) []string { return nil },
+		PollTimeout: 1,
+		Host: &host.Reader{Root: filepath.Join(filepath.Dir(h.paths.Socket), "machine"), Window: time.Millisecond, Run: func(context.Context, string, ...string) ([]byte, error) {
+			return nil, fmt.Errorf("no tools in this test")
+		}},
+		HostEvery:    time.Hour,
 		ClientActive: func(string, string, time.Time) bool { return false },
 		Home:         filepath.Dir(h.paths.Socket),
 		Tmux: func(args ...string) ([]byte, error) {

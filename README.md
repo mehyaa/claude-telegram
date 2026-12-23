@@ -194,6 +194,8 @@ pings and reminders included. With no duration it lasts until `/unmute`.
 Plain `/unmute` ends every mute. Muted items still show in `/pending`. The
 header shows 🔕 while any mute is on.
 
+A ping also arrives when the machine is in trouble; see [Host](#host).
+
 ### Answering
 
 `/pending [n]` lists what is waiting, for every session or for one. Five
@@ -392,6 +394,20 @@ does not work on them, whether the hooks and the MCP server are in each config
 folder, whether the service and the shell wrapper are installed and current,
 and the last Telegram or tmux error. ⬆️ Update from that view runs `ctg update`. The service restarts, and
 the bot then says which version runs.
+
+### Host
+
+🖥 Host (`/host`) shows this machine: CPU use, load and temperature, memory
+and swap, GPUs, each disk once with every place it is mounted, failed services,
+and the CPU and memory of each session with everything it started. What the
+machine has no sensor or tool for is left out. The view changes nothing.
+
+The bot looks at the machine once a minute and pings when a disk passes 90%,
+when less than 5% of the memory has been available for 5 minutes, and when a
+service fails, the system's or yours. A problem is told once, and again only
+after it has gone away and come back. What was already wrong when the bot first
+looked comes in one message. CPU load never pings. While every session is muted
+the alerts wait. Host alerts in `/settings` turns them off.
 
 ### Versions
 
