@@ -90,6 +90,29 @@
         ]
       }
     ],
+    "Elicitation": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/ctg\" hook Elicitation",
+            "timeout": 2592000,
+            "statusMessage": "Form sent to Telegram; press a key to open it here (outside tmux it takes 2 minutes)"
+          }
+        ]
+      }
+    ],
+    "ElicitationResult": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/ctg\" hook ElicitationResult",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "AskUserQuestion|ExitPlanMode",

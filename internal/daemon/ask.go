@@ -42,6 +42,14 @@ func (d *Daemon) serveAsk(ctx context.Context, c net.Conn, req ipc.Request) {
 	}
 	it := d.attach(s, *req.Item)
 	w := it.waiter
+	var poll <-chan time.Time
+	if isForm(it) {
+		t := time.NewTicker(formPoll)
+		defer t.Stop()
+		poll = t.C
+		d.startForm(s, it)
+		d.formGoesBack(s, it)
+	}
 	d.noteIdle(s, false)
 	d.save()
 	num := it.Num
@@ -54,15 +62,21 @@ func (d *Daemon) serveAsk(ctx context.Context, c net.Conn, req ipc.Request) {
 		close(gone)
 	}()
 	err := enc.Encode(ipc.Response{OK: true, Item: num})
-	if err == nil {
+	for waiting := err == nil; waiting; {
 		select {
 		case dec := <-w.in:
 			if err = enc.Encode(ipc.Response{OK: true, Decision: dec}); err == nil || dec == nil {
 				return
 			}
+			waiting = false
+		case <-poll:
+			d.mu.Lock()
+			d.formGoesBack(s, it)
+			d.mu.Unlock()
 		case <-ctx.Done():
 			return
 		case <-gone:
+			waiting = false
 		}
 	}
 
@@ -73,6 +87,14 @@ func (d *Daemon) serveAsk(ctx context.Context, c net.Conn, req ipc.Request) {
 		return
 	}
 	it.waiter, it.decided, it.AnsweredBy, it.lost = nil, false, "", true
+	if isForm(it) { // Esc stopped the turn, and the form with it
+		if i := slices.Index(s.Items, it); i >= 0 {
+			d.closeAt(s, i, "cancelled")
+			d.noteIdle(s, false)
+			d.save()
+		}
+		return
+	}
 	for _, msg := range it.views {
 		d.showItem(s, it, msg)
 	}
@@ -89,7 +111,7 @@ func (d *Daemon) attach(s *session, in ipc.Item) *item {
 	i := slices.IndexFunc(s.Items, func(it *item) bool {
 		return free(it) && (it.baseKey() == in.Key || ipc.PermKey(it.Tool, it.Detail) == in.Key)
 	})
-	if i < 0 && in.Kind != ipc.KindPermission {
+	if i < 0 && in.Kind != ipc.KindPermission && in.Kind != ipc.KindForm {
 		// The newest: PreToolUse runs right before, and an older one may be
 		// left from a dialog whose hook ended.
 		for i = len(s.Items) - 1; i >= 0 && !free(s.Items[i]); i-- {

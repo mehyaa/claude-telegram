@@ -10,7 +10,8 @@ A decision holds allow or deny, a reason, and a question's answers. It has no pl
 
 - Dialogs are answered in sessions outside tmux, and whatever the dialog looks like. The list of checked Claude Code versions is gone.
 - Text the owner sends as a prompt is still typed into the pane (ADR 0001).
-- An MCP form is different: it is not drawn while its `Elicitation` hook waits. Waiting there would hide it from the terminal.
+- An MCP form is different: it is not drawn while its `Elicitation` hook waits, and Esc then stops the turn. So the hook waits only while the owner is away from the terminal, and ends without an answer when they are back, which draws the form. Outside tmux the owner can't be seen, so it waits 2 minutes. The hook's `statusMessage` says so in the terminal.
+- Claude Code passes a hook's answer to a form on without checking it, so ctg checks it against the form's schema.
 - All of this rests on behaviour the Claude Code docs do not describe. `probe/hookwait.py` checks it. The daemon also watches the first answers on each new version, and tells the owner once when they have no effect.
 
 ## Considered options

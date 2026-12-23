@@ -109,8 +109,9 @@ type item struct {
 
 	sending   bool
 	closed    bool
-	waiter    *waiter // its dialog's hook, which can still take an answer
-	decided   bool    // the hook has the answer; Claude Code hasn't acted on it yet
+	form      map[string]any // a form's values so far, by field
+	waiter    *waiter        // its dialog's hook, which can still take an answer
+	decided   bool           // the hook has the answer; Claude Code hasn't acted on it yet
 	decidedAt time.Time
 	how       string  // what that answer was
 	allowed   bool    // it lets a tool run, which can take long
@@ -539,6 +540,8 @@ func icon(kind string) string {
 		return "🔐"
 	case ipc.KindPlan:
 		return "📋"
+	case ipc.KindForm:
+		return "📝"
 	default:
 		return "❓"
 	}

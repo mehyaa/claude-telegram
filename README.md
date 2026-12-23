@@ -233,12 +233,13 @@ A ping also arrives when the machine is in trouble; see [Host](#host).
 
 ### Answering
 
-`/pending [n]` lists what is waiting, for every session or for one. Five
+`/pending [n]` lists what is waiting, for every session or for one. Six
 kinds of item ping you:
 
 - a question dialog, including multi-select and a free-text Other
 - a permission prompt
 - a plan approval
+- a form an MCP server asks you to fill in, or a link it wants opened
 - a posted question, which returns at once so the model keeps working
 - a closing question: a ❓ block in the model's reply, with its ➡️ recommendation
 
@@ -257,6 +258,17 @@ Several questions are collected, then sent in one go.
 An item says to answer in the terminal when its hook is no longer there: ctg
 was restarted while the dialog was open, or it opened before ctg ran. 📺
 Screen can still answer it.
+
+A form comes with buttons for its choices and ✍️ for text and numbers. Each value
+is checked against the form's rules, and 📤 Send returns them all; 🚫 Decline
+refuses. A link shows its full address and a button that opens it. One that leads
+or returns to `localhost` only works on the workstation, and says so. Claude Code
+shows either ctg or the terminal a form, not both, so ctg takes it only while you
+are away. It opens in the terminal when you press a key in the session's tmux
+pane, tap 🖥, or have pings muted. Outside tmux ctg can't tell whether you are
+there, and waits 2 minutes. In the terminal, Esc before the form opens stops the
+turn. A form that asks for a password, token, or another secret always goes to
+the terminal.
 
 A posted question arrives at once, on a card with its options, ✅ Accept (the
 recommendation), and ✍️ Reply. A tap answers it, typed as

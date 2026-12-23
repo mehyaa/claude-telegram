@@ -37,7 +37,7 @@ The single Telegram chat the bridge accepts.
 _Avoid_: Allowlist, login
 
 **Pending item**:
-An open ask from a session: a dialog, a posted question, or a closing question. A dialog closes with its turn. A question stays open until it is answered or dismissed, or its session ends.
+An open ask from a session: a dialog, a form, a posted question, or a closing question. A dialog or a form closes with its turn. A question stays open until it is answered or dismissed, or its session ends.
 _Avoid_: Notification, alert
 
 **Dialog**:
@@ -55,6 +55,10 @@ _Avoid_: Inline question, question block
 **Follow**:
 A subscription that streams a session's new messages to the paired chat. Several sessions can be followed at once.
 _Avoid_: Watch, tail
+
+**Form**:
+What an MCP server asks the owner to fill in, or the link it wants opened. It is either on the phone or in the terminal, never both.
+_Avoid_: Elicitation, survey
 
 **Mute**:
 A silence on pings, for every session or for one. Pending items are still recorded.

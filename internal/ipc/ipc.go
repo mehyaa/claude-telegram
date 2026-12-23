@@ -24,6 +24,7 @@ const (
 	OpEnd      = "session.end"    // the session ended (SessionEnd)
 	OpItemAdd  = "item.add"       // something needs the owner; Item is set
 	OpAsk      = "item.ask"       // a dialog opened and its hook waits for the answer; Item is set
+	OpFormDone = "form.close"     // a form was answered in the terminal; Item has its server and ID
 	OpItemDone = "item.close"     // that something was dealt with; Key and Note
 	OpPair     = "pair"           // start pairing; the response has Code
 	OpArtifact = "artifact"       // the session published a page; Artifact is set
@@ -43,6 +44,7 @@ const (
 	KindPermission = "permission"    // a permission prompt
 	KindQuestion   = "question"      // the AskUserQuestion dialog
 	KindPlan       = "plan"          // plan approval (ExitPlanMode)
+	KindForm       = "form"          // an MCP server's form or link (Elicitation)
 	KindPost       = "post_question" // a non-blocking post_question (Q21)
 	KindBlock      = "block"         // a ❓ block in the model's reply (Q22)
 )
@@ -163,6 +165,7 @@ type Decision struct {
 	Behavior     string          `json:"behavior"`               // Allow or Deny
 	UpdatedInput json.RawMessage `json:"updatedInput,omitempty"` // Allow: the tool's input, with a question's answers
 	Message      string          `json:"message,omitempty"`      // Deny: the reason
+	Content      json.RawMessage `json:"content,omitempty"`      // Allow, for a form: the values
 	Interrupt    bool            `json:"interrupt,omitempty"`    // Deny: stop the turn too, as No does in the terminal
 }
 

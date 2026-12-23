@@ -24,8 +24,8 @@ import (
 type awaiting struct {
 	Session string `json:"session"`       // session ID
 	Key     string `json:"key,omitempty"` // item key
-	Action  string `json:"action"`        // "other", "reason", "change", "reply", "block", "ktype", "ksecret"
-	QI      int    `json:"qi,omitempty"`  // the question, for "other"
+	Action  string `json:"action"`        // "other", "reason", "change", "reply", "block", "field", "ktype", "ksecret"
+	QI      int    `json:"qi,omitempty"`  // the question, for "other", or the field
 	Msg     int64  `json:"msg,omitempty"` // the remote keyboard's message, for "ktype" and "ksecret"
 	FP      string `json:"fp,omitempty"`  // the screen it showed (Q17)
 	// Until is when the request lapses, so a forgotten one doesn't take a
@@ -223,6 +223,8 @@ func (d *Daemon) itemView(s *session, it *item) view {
 				fmt.Fprintf(&b, "✓ ✍️ %s\n", picks[qi].Other)
 			}
 		}
+	case ipc.KindForm:
+		b.WriteString(d.formText(it))
 	case ipc.KindPost, ipc.KindBlock:
 		if n := parseBlock(it).name(); n != "" {
 			b.WriteString(n + "\n")
@@ -241,7 +243,7 @@ func (d *Daemon) itemView(s *session, it *item) view {
 	}
 	if why := d.whyNotAnswer(s, it); why != "" {
 		var extra []telegram.InlineKeyboardButton
-		if it.Blocked != "" {
+		if it.Blocked != "" && !isForm(it) {
 			extra = append(extra, button("🔁 Retry", d.itemData("ir", s, it)))
 		}
 		if it.Kind == ipc.KindPermission && diffable(it.Tool) {
@@ -301,6 +303,8 @@ func (d *Daemon) itemView(s *session, it *item) view {
 		if !immediate(it) && complete(it) {
 			rows = append(rows, row(button("📤 Send", d.itemData("qs", s, it))))
 		}
+	case ipc.KindForm:
+		rows = append(rows, d.formButtons(s, it)...)
 	case ipc.KindPost, ipc.KindBlock:
 		rows = append(rows, d.questionButtons(s, it, false)...)
 		if n := len(drafts(s)); n > 0 {
@@ -398,6 +402,10 @@ func (d *Daemon) onItem(q *telegram.CallbackQuery, parts []string) string {
 		return n
 	}
 	switch op {
+	case "fo", "fx", "fs", "fd", "fh":
+		if isForm(it) {
+			return d.onForm(s, it, op, arg(3), arg(4), msg)
+		}
 	case "pa":
 		d.decide(s, it, "allowed once", ipc.Decision{Behavior: ipc.Allow})
 	case "pd":
@@ -521,6 +529,8 @@ func (d *Daemon) takeText(m *telegram.Message, text string) {
 // takeItemText answers an item with the owner's own words.
 func (d *Daemon) takeItemText(s *session, it *item, action string, qi int, text string) {
 	switch action {
+	case "field":
+		d.takeField(s, it, qi, text)
 	case "reason":
 		d.decide(s, it, "denied: "+oneLine(text), ipc.Decision{Behavior: ipc.Deny, Message: text})
 	case "change":

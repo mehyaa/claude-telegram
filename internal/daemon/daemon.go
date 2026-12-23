@@ -630,6 +630,11 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 		}
 		resp.Item = d.addItem(s, *req.Item, req.Time, replay).Num
 		d.noteIdle(s, replay)
+	case ipc.OpFormDone:
+		if s := d.byID(req.SessionID); s != nil && req.Item != nil {
+			d.formDone(s, req.Item.Tool, req.Key, req.Note)
+			d.noteIdle(s, replay)
+		}
 	case ipc.OpItemDone:
 		if s := d.byID(req.SessionID); s != nil {
 			d.closeItem(s, req.Key, req.Note)
