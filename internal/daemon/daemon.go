@@ -95,6 +95,8 @@ type Daemon struct {
 	draft  *draft            // a new or resume flow; not saved
 	rename map[string]string // session id → /rename once it checks in
 
+	misses map[string]int // "version path" → failures in a row (compat.go)
+
 	booted    time.Time
 	problem   atomic.Value // last Telegram or tmux error (Q78)
 	greps     []grepHit
@@ -151,6 +153,7 @@ func New(cfg Config) *Daemon {
 		streams:  map[string]*followStream{},
 		rename:   map[string]string{},
 		diffs:    map[string]string{},
+		misses:   map[string]int{},
 		cfg:      cfg,
 		tg:       telegram.New(cfg.API, cfg.Token),
 		audit:    audit.New(cfg.Paths.AuditFile(), cfg.Now),
@@ -278,6 +281,7 @@ func (d *Daemon) tick() {
 		}
 	}
 	d.remind()
+	d.checkClaude()
 	if d.pair != nil && d.now().After(d.pair.expires) {
 		d.pair = nil
 		d.cfg.Log.Warn("pairing code expired; run `ctg pair` for a new one")
@@ -333,6 +337,9 @@ type state struct {
 	Await    *awaiting  `json:"await,omitempty"`   // the text the owner was asked to type next
 	Prefs    prefs      `json:"prefs,omitempty"`
 	Version  string     `json:"version,omitempty"` // the ctg that ran last
+	// Claude says, per Claude Code version and path, that it works or what
+	// doesn't (compat.go).
+	Claude map[string]map[string]string `json:"claude,omitempty"`
 }
 
 func (d *Daemon) load() error {
@@ -506,6 +513,9 @@ func (d *Daemon) handle(req ipc.Request, replay bool) ipc.Response {
 				s.TurnFrom = "terminal"
 			}
 		case ipc.StateIdle:
+			if s.stopAt.IsZero() && s.Transcript != "" && !replay {
+				s.stopAt = d.now()
+			}
 			s.Busy = false
 			s.wokeAt = time.Time{}
 			s.Ran = true

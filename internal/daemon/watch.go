@@ -88,6 +88,7 @@ func (d *Daemon) watch() {
 				d.toolEnded(j.s, r.agent, r.use, r.event)
 			}
 			d.apply(j.s, events)
+			d.readTurn(j.s, lines, events)
 			d.feedFollow(j.s, lines)
 			if moved || len(events) > 0 || len(results) > 0 {
 				d.save()

@@ -88,6 +88,9 @@ func (d *Daemon) whyNotAnswer(s *session, it *item) string {
 		return ""
 	}
 	if it.waiter == nil && !it.decided {
+		if it.ignored {
+			return "Claude Code didn't act on the answer from Telegram"
+		}
 		if !it.lost && d.now().Sub(it.Added) < opening {
 			return "it is still opening, one moment"
 		}
@@ -561,6 +564,7 @@ func (d *Daemon) sendAnswers(s *session, it *item) {
 func (d *Daemon) answer(s *session, it *item, what string, f func(*drive.Driver) error) {
 	ok := d.drive(s, "answer "+it.Num, f, func(err error) {
 		it.sending = false
+		d.typed(s, err)
 		if it.closed && err == nil {
 			return // its views already say how it ended
 		}
@@ -744,6 +748,9 @@ func (d *Daemon) typeInto(s *session, text string, interrupt bool) {
 		}
 		return dr.Type(text)
 	}, func(err error) {
+		if text != "" && !interrupt {
+			d.typed(s, err)
+		}
 		if err != nil {
 			d.noteProblem("tmux: " + err.Error())
 			d.record("refused", ref, action+": "+whyNot(err))

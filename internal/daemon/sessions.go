@@ -57,6 +57,9 @@ type session struct {
 	subs      map[string]*subTail // the subagents' transcripts; only watch uses it
 	subsAt    time.Time           // when they were last read
 	driving   bool                // keys are being pressed in its pane
+	stopAt    time.Time           // when Stop ran, until the turn's lines are read (compat.go)
+	heard     bool                // a reply was read since the last such check
+	ended     bool                // the same, for the end of a turn
 	secrets   []secret            // typed with 🔒 Secret; in memory only, to mask them
 }
 
@@ -94,14 +97,18 @@ type item struct {
 	Sent       bool            `json:"sent,omitempty"`        // the answer is typed; Claude Code hasn't taken it yet
 	Blocked    string          `json:"blocked,omitempty"`     // why it must be answered in the terminal (Q17)
 
-	sending bool
-	closed  bool
-	waiter  *waiter // its dialog's hook, which can still take an answer
-	decided bool    // the hook has the answer; Claude Code hasn't acted on it yet
-	how     string  // what that answer was
-	lost    bool    // its hook ended without one
-	picks   []pick  // a question's answers collected so far (Q18)
-	views   []int64 // messages showing the item with its buttons
+	sending   bool
+	closed    bool
+	waiter    *waiter // its dialog's hook, which can still take an answer
+	decided   bool    // the hook has the answer; Claude Code hasn't acted on it yet
+	decidedAt time.Time
+	how       string  // what that answer was
+	allowed   bool    // it lets a tool run, which can take long
+	ignored   bool    // Claude Code didn't act on the answer
+	judged    bool    // it has counted for or against the version
+	lost      bool    // its hook ended without one
+	picks     []pick  // a question's answers collected so far (Q18)
+	views     []int64 // messages showing the item with its buttons
 
 	replay     func(*drive.Driver) error // last answer, for 🔁 Retry (Q65)
 	replayWhat string
@@ -380,8 +387,12 @@ func (d *Daemon) closeItem(s *session, key, note string) {
 
 func (d *Daemon) closeAt(s *session, i int, note string) {
 	it := s.Items[i]
-	if it.decided && (note == "closed" || note == "interrupted") {
-		note = it.how // the turn or the subagent ended before the tool's result was read
+	if it.decided {
+		if note == "closed" || note == "interrupted" {
+			note = it.how // the turn or the subagent ended before the tool's result was read
+		} else {
+			d.pathWorks(s, it.Kind)
+		}
 	}
 	verb, detail, _ := strings.Cut(note, ": ")
 	if verb == "" {

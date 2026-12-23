@@ -359,7 +359,8 @@ and which keystroke was refused. Secret input is recorded as a length.
 Copies of outbound messages are kept for 14 days, with secrets masked.
 
 🩺 Status (`/status`) shows how long the daemon has been up, its version, a
-newer release when there is one, the Claude Code versions in use, whether the hooks, the posted-question server, the service, and
+newer release when there is one, the Claude Code versions in use and what
+does not work on them, whether the hooks, the posted-question server, the service, and
 the shell wrapper are installed and current, and the last Telegram or tmux
 error. ⬆️ Update from that view runs `ctg update`. The service restarts, and
 the bot then says which version runs.
@@ -370,6 +371,15 @@ Dialog answers rest on how Claude Code runs the `PermissionRequest` hook,
 which its docs do not spell out. It was checked on 2.1.356; what was found is
 in [`probe/hookwait.md`](probe/hookwait.md). `probe/hookwait.py run` checks it
 again on the installed version.
+
+ctg also watches the first real uses on each new version: a question, a
+permission prompt, and a plan answered from Telegram, text typed into the
+prompt, and the transcript. When one doesn't work, the bot says so once,
+with the version, and `/status` shows it until it works. An item whose
+answer had no effect goes back to the terminal and offers 📺 Screen.
+An allowed command that is still running looks the same as an ignored
+answer outside tmux, so there ctg can't tell. A version it can't read, as in
+some npm installs, isn't watched.
 
 ## Specs
 
