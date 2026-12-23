@@ -27,9 +27,10 @@ var commands = []telegram.BotCommand{
 	{Command: "interrupt", Description: "Esc, then text: /interrupt n [text]"},
 	{Command: "screen", Description: "The selected session's screen, with a keyboard"},
 	{Command: "cancel", Description: "Stop typing an answer"},
-	{Command: "settings", Description: "Idle pings and reminders"},
+	{Command: "settings", Description: "Pings, reminders, alerts, accounts"},
 	{Command: "grep", Description: "Search transcripts: /grep [n] text"},
 	{Command: "status", Description: "Uptime, versions, and what is installed"},
+	{Command: "host", Description: "This machine: CPU, memory, disks, services"},
 	{Command: "end", Description: "End or remove a session: /end [n]"},
 	{Command: "mode", Description: "Switch mode: /mode [n]"},
 	{Command: "legend", Description: "What the emoji icons mean"},
@@ -81,6 +82,7 @@ An idle session pings once. With only a shell or a monitor left, it pings after 
 /mute [n] [30m|2h|1d] stops pings for all sessions or session n, idle pings and reminders included. Without a duration the mute lasts until /unmute.
 /unmute [n] turns pings back on. Plain /unmute ends every mute.
 /status shows how long the bot has been up, its version, a newer release when there is one, the Claude Code versions in use, what is installed, for each Claude Code config folder, and the last error.
+/host shows this machine: CPU, memory, disks, GPU, failed services, and what each session uses. The bot also tells you once when a disk passes 90%, when memory is short for 5 minutes, and when a service fails; /settings turns that off.
 
 A session shows ⚙️ working, ❓ waiting, the icon of its background work, 💤 idle, or 💤⏰ when it will wake itself. /legend lists every icon.`},
 }
@@ -204,6 +206,8 @@ func (d *Daemon) onMessage(m *telegram.Message) {
 		d.cmdGrep(args)
 	case "status":
 		d.openStatus(0)
+	case "host":
+		d.openHost(0)
 	case "end":
 		d.cmdEnd(args)
 	case "mode":
@@ -545,6 +549,13 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 		return
 	case "ac":
 		v = d.accountsView()
+	case "ho":
+		if len(parts) > 2 {
+			d.openHost(0) // under an alert, which stays
+		} else {
+			d.openHost(q.Message.MessageID)
+		}
+		return
 	case "tq", "ty", "tn":
 		if s != nil && s.Starting != nil {
 			toast = d.onTrust(s, parts[0], q.Message.MessageID)
@@ -808,7 +819,7 @@ func (d *Daemon) moreView(s *session) view {
 		rows = append(rows,
 			row(button("⚙️ Settings", "st:a")),
 			row(button("🔎 Search", "gs:a")),
-			row(button("🩺 Status", "su:a")),
+			row(button("🩺 Status", "su:a"), button("🖥 Host", "ho:a")),
 			row(button("ℹ️ Legend", "lg:a")),
 			row(button("❔ Help", "hp:a")),
 		)

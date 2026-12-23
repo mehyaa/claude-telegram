@@ -16,6 +16,7 @@ import (
 type prefs struct {
 	Pings     *bool `json:"pings,omitempty"`
 	Reminders *bool `json:"reminders,omitempty"`
+	Host      *bool `json:"host,omitempty"` // alerts about the machine; on by default
 }
 
 // reminderAfter is how long after going idle each reminder is sent (Q73).
@@ -409,10 +410,15 @@ func (d *Daemon) settingsView() view {
 	if d.st.Prefs.Reminders != nil && *d.st.Prefs.Reminders {
 		rem = "on"
 	}
-	text := fmt.Sprintf("%s\n\n⚙️ Settings\nIdle pings: %s\nReminders: %s\n\nReminders start 5 minutes after a session goes idle, and stop after 16 hours.", d.header(), pings, rem)
+	alerts := "off"
+	if d.hostOn() {
+		alerts = "on"
+	}
+	text := fmt.Sprintf("%s\n\n⚙️ Settings\nIdle pings: %s\nReminders: %s\nHost alerts: %s\n\nReminders start 5 minutes after a session goes idle, and stop after 16 hours. Host alerts tell of a full disk, memory running out, and services that fail.", d.header(), pings, rem, alerts)
 	return view{text, keyboard(
 		row(button("Idle pings: "+pings, "sg:a:p"), button("Reminders: "+rem, "sg:a:r")),
-		row(button("👤 Accounts", "ac:a"), button("«", "l")),
+		row(button("Host alerts: "+alerts, "sg:a:h"), button("👤 Accounts", "ac:a")),
+		row(button("«", "l")),
 	)}
 }
 
@@ -422,6 +428,8 @@ func (d *Daemon) togglePref(which string) {
 		d.st.Prefs.Pings = toggle(d.st.Prefs.Pings, true)
 	case "r":
 		d.st.Prefs.Reminders = toggle(d.st.Prefs.Reminders, false)
+	case "h":
+		d.st.Prefs.Host = toggle(d.st.Prefs.Host, true)
 	}
 }
 
