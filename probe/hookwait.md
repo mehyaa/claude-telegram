@@ -18,6 +18,7 @@ does not see it. Results are added to `.scratch/hookwait/results.jsonl`.
 |---|---|
 | The hook answers a question, a permission, a plan | Works. The dialog is live in the terminal until then. |
 | Waits of 15 minutes | Works, for all three. |
+| Waits of 3 hours | Works, for all three. |
 | A `timeout` of 30 days | Accepted. |
 | The terminal answers first | Works. **The hook is not told and keeps running.** |
 | The hook is killed, ends without output, or times out | The dialog stays, and the terminal answers it. |
