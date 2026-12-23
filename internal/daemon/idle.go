@@ -407,7 +407,7 @@ func (d *Daemon) settingsView() view {
 	text := fmt.Sprintf("%s\n\n⚙️ Settings\nIdle pings: %s\nReminders: %s\n\nReminders start 5 minutes after a session goes idle, and stop after 16 hours.", d.header(), pings, rem)
 	return view{text, keyboard(
 		row(button("Idle pings: "+pings, "sg:a:p"), button("Reminders: "+rem, "sg:a:r")),
-		row(button("«", "l")),
+		row(button("👤 Accounts", "ac:a"), button("«", "l")),
 	)}
 }
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +27,9 @@ type Past struct {
 	Mod        time.Time
 	Size       int64
 	Background bool
+	Path       string // the transcript
+	Projects   string // the history it is in
+	Account    string // the ID of the account that last ran it, if it says
 }
 
 // TmuxName is the session's own name converted by Q44, else its AI title
@@ -62,16 +66,37 @@ func (p Past) Line(home string, now time.Time) string {
 	return strings.Join(parts, " · ")
 }
 
-// List reads every resumable session under projects, newest file first.
-// projects is ~/.claude/projects, or a stand-in in tests.
-func List(projects string) ([]Past, error) {
-	known := projectIDs(projects)
+// List reads every resumable session in the histories, newest file first. A
+// history is the projects folder of a config folder. A session copied into
+// two of them is listed once.
+func List(histories ...string) ([]Past, error) {
+	known := projectIDs(histories...)
+	var all []Past
+	for _, projects := range histories {
+		found, err := list(projects, known)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		all = append(all, found...)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if !all[i].Mod.Equal(all[j].Mod) {
+			return all[i].Mod.After(all[j].Mod)
+		}
+		return all[i].ID > all[j].ID
+	})
+	seen := map[string]bool{}
+	return slices.DeleteFunc(all, func(p Past) bool {
+		dup := seen[p.ID]
+		seen[p.ID] = true
+		return dup
+	}), nil
+}
+
+func list(projects string, known map[string]bool) ([]Past, error) {
 	var all []Past
 	roots, err := os.ReadDir(projects)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	for _, root := range roots {
@@ -98,38 +123,27 @@ func List(projects string) ([]Past, error) {
 			all = append(all, p)
 		}
 	}
-	sort.Slice(all, func(i, j int) bool {
-		if !all[i].Mod.Equal(all[j].Mod) {
-			return all[i].Mod.After(all[j].Mod)
-		}
-		return all[i].ID > all[j].ID
-	})
 	return all, nil
 }
 
-// Load reads one session by id. ok is false when it is missing or hidden.
-func Load(projects, id string) (Past, bool) {
+// Load reads one session by id, as List would. ok is false when it is
+// missing or hidden.
+func Load(histories []string, id string) (p Past, ok bool) {
 	if !uuidRE.MatchString(id) {
 		return Past{}, false
 	}
-	known := projectIDs(projects)
-	roots, err := os.ReadDir(projects)
-	if err != nil {
-		return Past{}, false
-	}
-	name := id + ".jsonl"
-	for _, root := range roots {
-		if !root.IsDir() {
-			continue
+	known := projectIDs(histories...)
+	for _, projects := range histories {
+		roots, _ := os.ReadDir(projects)
+		for _, root := range roots {
+			dir := filepath.Join(projects, root.Name())
+			q, found := readPast(filepath.Join(dir, id+".jsonl"), dir, id, known)
+			if found && (!ok || q.Mod.After(p.Mod)) {
+				p, ok = q, true
+			}
 		}
-		dir := filepath.Join(projects, root.Name())
-		path := filepath.Join(dir, name)
-		if _, err := os.Stat(path); err != nil {
-			continue
-		}
-		return readPast(path, dir, id, known)
 	}
-	return Past{}, false
+	return p, ok
 }
 
 // Filter keeps sessions whose label, branch, or folder contains q.
@@ -188,24 +202,20 @@ func Slug(path string) string {
 	return b.String()
 }
 
-func projectIDs(projects string) map[string]bool {
+func projectIDs(histories ...string) map[string]bool {
 	ids := map[string]bool{}
-	roots, err := os.ReadDir(projects)
-	if err != nil {
-		return ids
-	}
-	for _, root := range roots {
-		if !root.IsDir() {
-			continue
-		}
-		files, err := os.ReadDir(filepath.Join(projects, root.Name()))
-		if err != nil {
-			continue
-		}
-		for _, f := range files {
-			id := strings.TrimSuffix(f.Name(), ".jsonl")
-			if !f.IsDir() && uuidRE.MatchString(id) {
-				ids[strings.ToLower(id)] = true
+	for _, projects := range histories {
+		roots, _ := os.ReadDir(projects)
+		for _, root := range roots {
+			if !root.IsDir() {
+				continue
+			}
+			files, _ := os.ReadDir(filepath.Join(projects, root.Name()))
+			for _, f := range files {
+				id := strings.TrimSuffix(f.Name(), ".jsonl")
+				if !f.IsDir() && uuidRE.MatchString(id) {
+					ids[strings.ToLower(id)] = true
+				}
 			}
 		}
 	}
@@ -267,16 +277,23 @@ func readPast(path, dir, id string, known map[string]bool) (Past, bool) {
 	}
 	label = clip(label, 200)
 	when := lastTimestamp(tail)
+	account := lastField(tail, "accountUuid")
+	if account == "" {
+		account = lastField(head, "accountUuid")
+	}
 	return Past{
-		ID:     id,
-		Label:  label,
-		Custom: custom,
-		AI:     ai,
-		Dir:    cwd,
-		Branch: branch,
-		When:   when,
-		Mod:    mod,
-		Size:   size,
+		Path:     path,
+		Projects: filepath.Dir(dir),
+		Account:  account,
+		ID:       id,
+		Label:    label,
+		Custom:   custom,
+		AI:       ai,
+		Dir:      cwd,
+		Branch:   branch,
+		When:     when,
+		Mod:      mod,
+		Size:     size,
 		Background: strings.Contains(head, `"isBackground":true`) || strings.Contains(head, `"isBackground": true`) ||
 			strings.Contains(tail, `"isBackground":true`) || strings.Contains(tail, `"isBackground": true`),
 	}, true

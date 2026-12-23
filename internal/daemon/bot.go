@@ -43,8 +43,8 @@ var helpTopics = []helpTopic{
 	{"start", "🏠 Start", `ctg: your Claude Code sessions, from Telegram.
 
 /list shows the sessions. Tap one to select it: plain text you send then goes to that session, typed into its prompt. It is typed only when the prompt is empty and no dialog is open. A session that isn't in tmux gets it through the mailbox, without your authority.
-/new [name] [folder] [-- prompt] starts a session. The name is required. MyApp becomes my-app. The folder stays under your home directory: an exact path starts, a partial path like proj/claude-tel searches, and a missing folder needs a tap on Create. 🆕 New asks for the name, then the folder.
-/resume [text] lists past sessions, newest first, 10 a page. Text filters the title, branch, and folder. A session that is already running is selected. Its folder can be anywhere it can still be read. ⏪ Resume opens the list.
+/new [name] [folder] [-- prompt] starts a session. The name is required. MyApp becomes my-app. The folder stays under your home directory: an exact path starts, a partial path like proj/claude-tel searches, and a missing folder needs a tap on Create. 🆕 New asks for the name, then the folder. With more than one Claude account it also asks which one, the last used first; /settings names them.
+/resume [text] lists past sessions, newest first, 10 a page. Text filters the title, branch, and folder. A session that is already running is selected. Its folder can be anywhere it can still be read. It runs with the account it last ran with. ⏪ Resume opens the list.
 /end [n] asks first. It says when a turn or background work is running, types /exit, and closes a claude-* tmux session that has no other windows. Otherwise it closes only the pane. A read-only session is removed from the list.
 /mode [n] offers Manual, Accept edits and Plan. Auto and bypass are never offered. A switch that passes through auto waits until the session is idle.
 /legend explains every emoji icon. /help shows this, and the buttons below show the other topics.`},
@@ -538,6 +538,13 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 	case "nc":
 		d.createFolder()
 		return
+	case "na", "ra", "an":
+		if len(parts) == 3 {
+			d.pickAccount(parts[0], parts[2])
+		}
+		return
+	case "ac":
+		v = d.accountsView()
 	case "s", "o":
 		if s == nil {
 			v = d.listView()
@@ -894,6 +901,9 @@ func (d *Daemon) sessionView(s *session) view {
 		fmt.Fprintf(&b, "tmux pane %s", s.Pane)
 	} else {
 		b.WriteString("not in tmux: read-only")
+	}
+	if f, ok := d.folder(s.Account); ok && s.Account != "" && len(d.folders()) > 1 {
+		b.WriteString(" · 👤 " + d.accountLabel(f))
 	}
 	if s.hasWork() {
 		fmt.Fprintf(&b, "\n%s", s.taskSummary())

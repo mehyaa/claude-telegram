@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mehyaa/claude-telegram/internal/accounts"
 	"github.com/mehyaa/claude-telegram/internal/launch"
 	"github.com/mehyaa/claude-telegram/internal/telegram"
 	"github.com/mehyaa/claude-telegram/internal/transcript"
@@ -71,47 +72,33 @@ func (d *Daemon) startGrep(sessionID, text string) {
 		cutoff := d.now().Add(-30 * 24 * time.Hour)
 		seen := map[string]bool{}
 		for _, s := range d.st.Sessions {
-			if s.Transcript == "" || seen[s.Transcript] {
+			// A session's path can go through a symlink to a shared history.
+			if t := accounts.Target(s.Transcript); s.Transcript == "" || seen[t] {
 				continue
+			} else {
+				seen[t] = true
 			}
-			seen[s.Transcript] = true
 			srcs = append(srcs, src{ref: s.ref(), path: s.Transcript, mod: d.now()})
 		}
 		labels := map[string]string{}
-		if past, err := launch.List(d.projects()); err == nil {
+		if past, err := launch.List(d.histories()...); err == nil {
 			for _, p := range past {
 				labels[p.ID] = p.Label
 			}
 		}
-		roots, err := os.ReadDir(d.projects())
-		if err == nil {
-			for _, root := range roots {
-				if !root.IsDir() {
+		for _, projects := range d.histories() {
+			paths, _ := filepath.Glob(filepath.Join(projects, "*", "*.jsonl"))
+			for _, path := range paths {
+				info, err := os.Stat(path)
+				if err != nil || info.IsDir() || info.ModTime().Before(cutoff) || seen[path] {
 					continue
 				}
-				files, err := os.ReadDir(filepath.Join(d.projects(), root.Name()))
-				if err != nil {
-					continue
+				seen[path] = true
+				ref := filepath.Base(filepath.Dir(path))
+				if lbl := labels[strings.TrimSuffix(filepath.Base(path), ".jsonl")]; lbl != "" {
+					ref = lbl
 				}
-				for _, f := range files {
-					if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
-						continue
-					}
-					info, err := f.Info()
-					if err != nil || info.ModTime().Before(cutoff) {
-						continue
-					}
-					path := filepath.Join(d.projects(), root.Name(), f.Name())
-					if seen[path] {
-						continue
-					}
-					seen[path] = true
-					ref := root.Name()
-					if lbl := labels[strings.TrimSuffix(f.Name(), ".jsonl")]; lbl != "" {
-						ref = lbl
-					}
-					srcs = append(srcs, src{ref: ref, path: path, mod: info.ModTime()})
-				}
+				srcs = append(srcs, src{ref: ref, path: path, mod: info.ModTime()})
 			}
 		}
 		sort.Slice(srcs, func(i, j int) bool { return srcs[i].mod.After(srcs[j].mod) })
