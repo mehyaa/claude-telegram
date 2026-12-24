@@ -471,10 +471,10 @@ machine has no sensor or tool for is left out. The view changes nothing.
 
 The bot looks at the machine once a minute and pings when a disk passes 90%,
 when less than 5% of the memory has been available for 5 minutes, and when a
-service fails, the system's or yours. A problem is told once, and again only
-after it has gone away and come back. What was already wrong when the bot first
-looked comes in one message. CPU load never pings. While every session is muted
-the alerts wait. Host alerts in `/settings` turns them off.
+service fails, the system's or yours. Podman's health checks of containers don't
+count as services. A problem is told once, and again only after it has gone away
+and come back. What was already wrong when the bot first looked comes in one
+message. CPU load never pings. While every session is muted the alerts wait. Host alerts in `/settings` turns them off.
 
 ### Versions
 

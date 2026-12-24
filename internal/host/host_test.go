@@ -66,7 +66,8 @@ func TestReadsAWorkstation(t *testing.T) {
 		case args[0] == "--user":
 			return []byte("app-org.chromium.Chromium-1.scope loaded failed failed x\napp-imsettings\\x2dstart@autostart.service loaded failed failed Input\n"), nil
 		}
-		return []byte("backup.service loaded failed failed Nightly backup\n"), nil
+		return []byte("backup.service loaded failed failed Nightly backup\n" +
+			"libpod-healthcheck-ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12-5cf33b5f2add1182.service loaded failed failed x\nab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12-1a2b.service loaded failed failed x\n"), nil
 	}}
 	in := r.Read([]int{10, 20, 30, 99})
 	if in.Up.Round(time.Hour) != 131*time.Hour || in.Temp != 77 {
