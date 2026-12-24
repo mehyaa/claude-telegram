@@ -96,3 +96,28 @@ func TestLongTextIsClippedInUTF16Units(t *testing.T) {
 		t.Fatal("clipped text should end in …")
 	}
 }
+
+func TestLongHTMLKeepsItsTagsClosed(t *testing.T) {
+	api := fake.New(t)
+	c := telegram.New(api.URL, fake.Token)
+	for name, text := range map[string]string{
+		"cut inside tags":    "<b>x</b>\n<blockquote expandable><pre><code class=\"language-go\">" + strings.Repeat("a &lt; b\n", 2000) + "</code></pre></blockquote>",
+		"cut between emojis": "<i>" + strings.Repeat("🔔", 3000) + "</i>",
+	} {
+		if _, err := c.SendMessageMode(context.Background(), 1, text, "HTML", nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := api.Next(t).Text
+		if n := telegram.HTMLSize(got); n < telegram.MaxText-1 || n > telegram.MaxText || !strings.Contains(got, "…</") {
+			t.Errorf("%s: %d units, ends %q", name, n, got[len(got)-60:])
+		}
+	}
+	// Tags and entities don't count for the limit, so this isn't cut.
+	fits := strings.Repeat("<b>&lt;</b>", 4000)
+	if _, err := c.SendMessageMode(context.Background(), 1, fits, "HTML", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := api.Next(t).Text; got != fits {
+		t.Errorf("a message that fits was cut to %d bytes", len(got))
+	}
+}

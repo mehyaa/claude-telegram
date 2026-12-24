@@ -273,8 +273,12 @@ type sendParams struct {
 	} `json:"link_preview_options"`
 }
 
-func newSendParams(chatID, messageID int64, text string, kb *InlineKeyboardMarkup) sendParams {
-	p := sendParams{ChatID: chatID, MessageID: messageID, Text: clipUTF16(text, MaxText)}
+func newSendParams(chatID, messageID int64, text, mode string, kb *InlineKeyboardMarkup) sendParams {
+	clip := clipUTF16
+	if mode == "HTML" {
+		clip = clipHTML
+	}
+	p := sendParams{ChatID: chatID, MessageID: messageID, Text: clip(text, MaxText), ParseMode: mode}
 	if kb != nil {
 		p.ReplyMarkup = kb
 	}
@@ -285,7 +289,7 @@ func newSendParams(chatID, messageID int64, text string, kb *InlineKeyboardMarku
 // SendForceReply sends text that opens the reply field.
 func (c *Client) SendForceReply(ctx context.Context, chatID int64, text, placeholder string) (Message, error) {
 	var m Message
-	p := newSendParams(chatID, 0, text, nil)
+	p := newSendParams(chatID, 0, text, "", nil)
 	p.ReplyMarkup = ForceReply{ForceReply: true, Placeholder: placeholder}
 	err := c.call(ctx, "sendMessage", p, &m)
 	return m, err
@@ -296,12 +300,10 @@ func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, kb 
 	return c.SendMessageMode(ctx, chatID, text, "", kb)
 }
 
-// SendMessageMode is SendMessage with a parse mode, such as "HTML". The
-// caller keeps HTML text short enough not to be clipped.
+// SendMessageMode is SendMessage with a parse mode, such as "HTML".
 func (c *Client) SendMessageMode(ctx context.Context, chatID int64, text, mode string, kb *InlineKeyboardMarkup) (Message, error) {
 	var m Message
-	p := newSendParams(chatID, 0, text, kb)
-	p.ParseMode = mode
+	p := newSendParams(chatID, 0, text, mode, kb)
 	err := c.call(ctx, "sendMessage", p, &m)
 	return m, err
 }
@@ -314,8 +316,7 @@ func (c *Client) EditMessageText(ctx context.Context, chatID, messageID int64, t
 
 // EditMessageTextMode is EditMessageText with a parse mode.
 func (c *Client) EditMessageTextMode(ctx context.Context, chatID, messageID int64, text, mode string, kb *InlineKeyboardMarkup) error {
-	p := newSendParams(chatID, messageID, text, kb)
-	p.ParseMode = mode
+	p := newSendParams(chatID, messageID, text, mode, kb)
 	err := c.call(ctx, "editMessageText", p, nil)
 	var te *Error
 	if errors.As(err, &te) && strings.Contains(te.Description, "message is not modified") {

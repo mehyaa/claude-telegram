@@ -9,11 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/mehyaa/claude-telegram/internal/telegram"
 )
@@ -49,8 +52,9 @@ func (s Sent) Buttons() map[string]string {
 }
 
 type Server struct {
-	URL   string
-	close func()
+	refused atomic.Int32
+	URL     string
+	close   func()
 
 	mu         sync.Mutex
 	updates    []telegram.Update
@@ -266,6 +270,37 @@ func (s *Server) Answered(t testing.TB) string {
 	}
 }
 
+// refusal is why Telegram wouldn't take a message's text, or "".
+func refusal(text, mode string) string {
+	size := len(utf16.Encode([]rune(text)))
+	if mode == "HTML" {
+		size = telegram.HTMLSize(text)
+		var open []string
+		for _, m := range tagRE.FindAllStringSubmatch(text, -1) {
+			switch {
+			case m[1] == "":
+				open = append(open, m[2])
+			case len(open) == 0 || open[len(open)-1] != m[2]:
+				return "can't parse entities: unexpected end tag " + m[2]
+			default:
+				open = open[:len(open)-1]
+			}
+		}
+		if len(open) > 0 {
+			return "can't parse entities: can't find end tag corresponding to start tag " + open[len(open)-1]
+		}
+	}
+	if size > telegram.MaxText {
+		return "message is too long"
+	}
+	return ""
+}
+
+var tagRE = regexp.MustCompile(`<(/?)([a-z]+)[^>]*>`)
+
+// Refused is how many messages were refused for their text.
+func (s *Server) Refused() int { return int(s.refused.Load()) }
+
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	if s.fails(w, r.URL.Path) {
 		return
@@ -319,6 +354,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		reply(w, http.StatusBadRequest, false, nil, "Bad Request: "+err.Error())
+		return
+	}
+	if why := refusal(p.Text, p.ParseMode); why != "" {
+		s.refused.Add(1)
+		reply(w, http.StatusBadRequest, false, nil, "Bad Request: "+why)
 		return
 	}
 	kb, force, placeholder := markupOf(p.ReplyMarkup)

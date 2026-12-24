@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/mehyaa/claude-telegram/internal/telegram"
 	"github.com/mehyaa/claude-telegram/internal/transcript"
 )
 
@@ -754,7 +755,21 @@ func (d *Daemon) toolHTML(s *session, e transcript.Entry) string {
 	return d.toolHTMLAt(s, e, badge, meta)
 }
 
+// toolHTMLAt is a tool call's card. Each part has a limit of its own; when
+// they don't fit in one message together, all of them get shorter.
 func (d *Daemon) toolHTMLAt(s *session, e transcript.Entry, badge, meta string) string {
+	card := ""
+	for _, percent := range []int{100, 70, 50, 30, 15, 5} {
+		card = d.toolCard(s, e, badge, meta, percent)
+		if telegram.HTMLSize(card) <= msgMax {
+			break
+		}
+	}
+	return card
+}
+
+func (d *Daemon) toolCard(s *session, e transcript.Entry, badge, meta string, percent int) string {
+	limit := func(n int) int { return n * percent / 100 }
 	if e.ToolName == "SendMessage" {
 		head := d.peerToTitle(e.Desc) + meta
 		if badge != "" {
@@ -765,7 +780,7 @@ func (d *Daemon) toolHTMLAt(s *session, e transcript.Entry, badge, meta string) 
 		for _, a := range e.Args {
 			fmt.Fprintf(&b, "\n<b>%s:</b> <code>%s</code>", htmlEscape(a.Name), htmlEscape(oneLine(d.mask(s, a.Value))))
 		}
-		b.WriteString("\n" + htmlBody(d.mask(s, e.Text)))
+		b.WriteString("\n" + htmlBody(telegram.Clip(d.mask(s, e.Text), limit(3500))))
 		return b.String()
 	}
 	name := e.ToolName
@@ -779,10 +794,7 @@ func (d *Daemon) toolHTMLAt(s *session, e transcript.Entry, badge, meta string) 
 	}
 	b.WriteString(meta)
 	if e.Command != "" {
-		cmd := formatBashCommand(d.mask(s, e.Command))
-		if r := []rune(cmd); len(r) > 1500 {
-			cmd = string(r[:1499]) + "…"
-		}
+		cmd := telegram.Clip(formatBashCommand(d.mask(s, e.Command)), limit(1500))
 		b.WriteString("\n<b>Command:</b>\n" + codeBlockHTML("bash", cmd))
 	}
 	if e.Path != "" {
@@ -797,9 +809,7 @@ func (d *Daemon) toolHTMLAt(s *session, e transcript.Entry, badge, meta string) 
 			continue
 		}
 		if a.Block || strings.Contains(val, "\n") || len([]rune(val)) > 120 {
-			if r := []rune(val); len(r) > 1200 {
-				val = string(r[:1199]) + "…"
-			}
+			val = telegram.Clip(val, limit(1200))
 			fmt.Fprintf(&b, "\n<b>%s:</b>\n<blockquote expandable>%s</blockquote>", htmlEscape(a.Name), htmlEscape(val))
 		} else {
 			fmt.Fprintf(&b, "\n<b>%s:</b> <code>%s</code>", htmlEscape(a.Name), htmlEscape(oneLine(val)))
@@ -818,8 +828,8 @@ func (d *Daemon) toolHTMLAt(s *session, e transcript.Entry, badge, meta string) 
 	}
 	if diffStr := strings.TrimSpace(d.mask(s, e.Diff)); diffStr != "" {
 		truncated := false
-		if r := []rune(diffStr); len(r) > 2200 {
-			diffStr = strings.TrimRight(string(r[:2200]), "\n")
+		if r := []rune(diffStr); len(r) > limit(2200) {
+			diffStr = strings.TrimRight(string(r[:limit(2200)]), "\n")
 			truncated = true
 		}
 		b.WriteString("\n" + codeBlockHTML("diff", diffStr))
@@ -829,9 +839,7 @@ func (d *Daemon) toolHTMLAt(s *session, e transcript.Entry, badge, meta string) 
 	}
 	out := strings.TrimSpace(d.mask(s, e.Output))
 	if out != "" && !(e.Diff != "" && e.Status == transcript.OK && diffable(e.ToolName)) {
-		if r := []rune(out); len(r) > 1200 {
-			out = string(r[:1199]) + "…"
-		}
+		out = telegram.Clip(out, limit(1200))
 		b.WriteString("\n<blockquote expandable>" + htmlEscape(out) + "</blockquote>")
 	}
 	return b.String()
