@@ -388,7 +388,7 @@ func (d *Daemon) onCallback(q *telegram.CallbackQuery) {
 		return
 	}
 	switch parts[0] {
-	case "a", "i", "dm", "ir", "pa", "pd", "pr", "la", "lc", "qo", "qx", "qs", "po", "pk", "px", "ba", "bo", "br", "fo", "fx", "fs", "fd", "fh":
+	case "a", "i", "dm", "ir", "pa", "pd", "pr", "la", "lc", "qo", "qx", "qs", "po", "pk", "px", "ba", "bo", "br", "fo", "fx", "fe", "fd", "fh":
 		toast = d.onItem(q, parts)
 		return
 	case "ca", "cd":
