@@ -222,7 +222,11 @@ func unoctal(s string) string {
 
 var hexRE = regexp.MustCompile(`\\x[0-9a-f]{2}`)
 
-// Failed lists the failed services. ok is false when systemd didn't answer
+// Podman runs each health check of a container as a service with a new name.
+// One that fails is about the container, often one that is still starting.
+var healthCheckRE = regexp.MustCompile(`^(?:libpod-healthcheck-)?[0-9a-f]{64}(?:-[0-9a-f]+)?$`)
+
+// Failed lists the failed services, without the health checks of containers. ok is false when systemd didn't answer
 // for both the system and the user.
 func (r *Reader) Failed(ctx context.Context) (out []Service, ok bool) {
 	ok = true
@@ -242,7 +246,9 @@ func (r *Reader) Failed(ctx context.Context) (out []Service, ok bool) {
 					n, _ := strconv.ParseUint(m[2:], 16, 8)
 					return string([]byte{byte(n)})
 				})
-				out = append(out, Service{name, user})
+				if !healthCheckRE.MatchString(name) {
+					out = append(out, Service{name, user})
+				}
 			}
 		}
 	}
