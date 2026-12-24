@@ -56,9 +56,15 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	tg := fake.New(t)
+	t.Cleanup(func() {
+		if n := tg.Refused(); n > 0 {
+			t.Errorf("Telegram would refuse %d of the messages: too long, or broken HTML", n)
+		}
+	})
 	return &harness{
 		t:  t,
-		tg: fake.New(t),
+		tg: tg,
 		paths: config.Paths{
 			ConfigDir: filepath.Join(dir, "config"),
 			StateDir:  filepath.Join(dir, "state"),

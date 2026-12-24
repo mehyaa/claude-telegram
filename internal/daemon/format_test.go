@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mehyaa/claude-telegram/internal/telegram"
 	"github.com/mehyaa/claude-telegram/internal/transcript"
 )
 
@@ -239,5 +241,30 @@ func TestSubagentPeerAttributionAndEditDiffSuppression(t *testing.T) {
 	}
 	if strings.Contains(editCard, "updated successfully") {
 		t.Fatalf("Edit card should suppress redundant success text when diff is shown:\n%s", editCard)
+	}
+}
+
+// A command, its diff and its output each fit; together they were longer than
+// Telegram takes, and the message was lost.
+func TestToolCardFitsInAMessage(t *testing.T) {
+	d := &Daemon{cfg: Config{Now: time.Now}}
+	s := &session{ID: "s1", Num: 1, Name: "app"}
+	long := strings.Repeat("some <long> line\n", 1000)
+	e := transcript.Entry{Kind: transcript.Tool, ToolName: "Bash", Command: long, Diff: long, Output: long, Status: transcript.OK}
+	for i := range 9 {
+		e.Args = append(e.Args, transcript.ToolArg{Name: fmt.Sprintf("Arg%d", i), Value: long, Block: true})
+		_, card := d.entryHTML(s, e)
+		if n := telegram.HTMLSize(card); n > msgMax || n < 1000 {
+			t.Errorf("%d args: the card is %d long", i+1, n)
+		}
+		for _, part := range []string{"<b>Command:</b>", "language-diff", "tap 🧾 below", "<b>Result:</b> ✓"} {
+			if !strings.Contains(card, part) {
+				t.Errorf("%d args: no %q in the card", i+1, part)
+			}
+		}
+	}
+	_, card := d.entryHTML(s, transcript.Entry{Kind: transcript.Tool, ToolName: "SendMessage", Desc: "main", Text: long})
+	if n := telegram.HTMLSize(card); n > msgMax {
+		t.Errorf("a message to an agent is %d long", n)
 	}
 }
