@@ -185,6 +185,26 @@ func TestFollow(t *testing.T) {
 	h.until("saying it stopped", func(m fake.Sent) bool { return m.Text == "⏹ 1 a ended; stopped following it." })
 }
 
+// The buttons, not only /follow: a form's button once took their code.
+func TestFollowFromTheButtons(t *testing.T) {
+	h := newHarness(t).paired()
+	h.cfgEdit = func(c *Config) { c.FollowEvery = time.Millisecond }
+	h.start()
+	_, write := h.transcriptSession(userLine("before following"))
+	h.d.watch()
+	for _, mode := range []string{"🤖 Agent", "💬 Chat", "🧰 Full"} {
+		h.tapped(h.openSession(), "👁 Follow")
+		h.tapped(h.tg.Next(t), mode)
+		h.expectPrefix(owner, "👁 Following 1 a ("+mode+")")
+		view := h.tg.Next(t)
+		write(assistantLine("in " + mode))
+		h.d.watch()
+		h.expect("🤖 <b>#1 a</b> · Claude\nin " + mode)
+		h.tapped(view, "⏹ Unfollow")
+		h.expect("Stopped following 1 a.")
+	}
+}
+
 func TestMultiSessionFollowAndManager(t *testing.T) {
 	h := newHarness(t).paired()
 	h.cfgEdit = func(c *Config) { c.FollowEvery = time.Millisecond }

@@ -156,7 +156,7 @@ func (d *Daemon) formButtons(s *session, it *item) (rows [][]telegram.InlineKeyb
 		if can, _ := form.Link(r.URL); can {
 			rows = append(rows,
 				row(telegram.InlineKeyboardButton{Text: "🔗 Open", URL: r.URL}),
-				row(button("✅ I opened it", d.itemData("fs", s, it)), decline))
+				row(button("✅ I opened it", d.itemData("fe", s, it)), decline))
 		} else {
 			rows = append(rows, row(decline))
 		}
@@ -194,7 +194,7 @@ func (d *Daemon) formButtons(s *session, it *item) (rows [][]telegram.InlineKeyb
 		}
 	}
 	if r.Mode != "url" {
-		rows = append(rows, row(button("📤 Send", d.itemData("fs", s, it)), decline))
+		rows = append(rows, row(button("📤 Send", d.itemData("fe", s, it)), decline))
 	}
 	if s.Job == "" {
 		rows = append(rows, row(button("🖥 Open in the terminal", d.itemData("fh", s, it))))
@@ -216,7 +216,7 @@ func (d *Daemon) onForm(s *session, it *item, op string, i, n int, msg int64) st
 		d.decideForm(s, it, "declined", ipc.Decision{Behavior: ipc.Deny})
 	case "fh":
 		d.handBack(s, it, "you sent it there")
-	case "fs":
+	case "fe":
 		if r.Mode == "url" {
 			d.decideForm(s, it, "opened", ipc.Decision{Behavior: ipc.Allow})
 			return ""

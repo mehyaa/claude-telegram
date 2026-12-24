@@ -402,7 +402,7 @@ func (d *Daemon) onItem(q *telegram.CallbackQuery, parts []string) string {
 		return n
 	}
 	switch op {
-	case "fo", "fx", "fs", "fd", "fh":
+	case "fo", "fx", "fe", "fd", "fh":
 		if isForm(it) {
 			return d.onForm(s, it, op, arg(3), arg(4), msg)
 		}
